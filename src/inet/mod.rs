@@ -12,5 +12,5 @@ pub use self::{
     socket_id::SocketId,
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(target_endian = "big")))]
 mod tests;

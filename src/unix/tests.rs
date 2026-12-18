@@ -196,7 +196,6 @@ fn parse_socket_info_preserves_unknown_flag_bits() {
 }
 
 #[test]
-#[cfg(not(target_endian = "big"))]
 fn parse_uid_request_from_nlmon_capture() {
     // nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
     // (netlink header removed).
@@ -215,7 +214,6 @@ fn parse_uid_request_from_nlmon_capture() {
 }
 
 #[test]
-#[cfg(not(target_endian = "big"))]
 fn parse_uid_response_from_nlmon_capture() {
     // nlmon capture on Linux 7.3.9 of the kernel reply to the request above
     // (netlink header removed).

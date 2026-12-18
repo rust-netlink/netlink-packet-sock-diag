@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT
+
+use std::{ffi::OsStr, net::IpAddr, time::Duration};
+
+use netlink_packet_core::{
+    Emitable, NetlinkDeserializable, NetlinkHeader, NLM_F_DUMP,
+    NLM_F_MULTIPART, NLM_F_REQUEST,
+};
+
+use crate::{
+    constants::*,
+    inet::{
+        nlas::Nla as InetNla, InetRequest, InetResponse, InetResponseHeader,
+        Timer,
+    },
+    unix::{
+        nlas::{Nla as UnixNla, UnixDiagName},
+        UnixResponseHeader,
+    },
+    SockDiagMessage,
+};
+
+fn netlink_header(message_type: u16, flags: u16) -> NetlinkHeader {
+    let mut header = NetlinkHeader::default();
+    header.message_type = message_type;
+    header.flags = flags;
+    header
+}
+
+fn assert_round_trip(
+    payload: &[u8],
+    header: &NetlinkHeader,
+) -> SockDiagMessage {
+    let message = SockDiagMessage::deserialize(header, payload).unwrap();
+    let mut emitted = Vec::new();
+    message.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, payload);
+    message
+}
+
+// nlmon capture on Linux 7.3.9 of an IPv4 TCP dump request made by
+// `ss -tanp` (netlink header removed).
+const INET_REQUEST: &[u8] = &[
+    0x02, 0x06, 0x00, 0x00, 0xff, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn inet_request_from_nlmon_capture_round_trips() {
+    let header =
+        netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+    let message = assert_round_trip(INET_REQUEST, &header);
+
+    let SockDiagMessage::InetRequest(InetRequest {
+        family,
+        protocol,
+        states,
+        ..
+    }) = message
+    else {
+        panic!("expected an INET request");
+    };
+    assert_eq!(family, AF_INET);
+    assert_eq!(protocol, IPPROTO_TCP);
+    assert_eq!(states.bits(), 0x3fff);
+}
+
+// nlmon capture on Linux 7.3.9 of the kernel reply to `ss -tanp` for a
+// listener bound to [::1]:43210 (netlink header removed).
+const INET6_LISTENER_RESPONSE: &[u8] = &[
+    0x0a, 0x0a, 0x00, 0x00, 0xa8, 0xca, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x13, 0xc0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0xe8, 0x03, 0x00, 0x00, 0x42, 0x19, 0x03, 0x00,
+    0x05, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x0b, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x15, 0x00, 0x98, 0xe0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x16, 0x00, 0x12, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn inet6_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(INET6_LISTENER_RESPONSE, &header);
+
+    let SockDiagMessage::InetResponse(response) = message else {
+        panic!("expected an INET response");
+    };
+    let InetResponse { header, nlas } = *response;
+    assert_eq!(
+        header,
+        InetResponseHeader {
+            family: AF_INET6,
+            state: TCP_LISTEN,
+            timer: None,
+            socket_id: crate::inet::SocketId {
+                source_port: 43210,
+                destination_port: 0,
+                source_address: "::1".parse::<IpAddr>().unwrap(),
+                destination_address: "::".parse::<IpAddr>().unwrap(),
+                interface_id: 0,
+                cookie: [0x13, 0xc0, 0, 0, 0, 0, 0, 0],
+            },
+            recv_queue: 0,
+            send_queue: 4,
+            uid: 1000,
+            inode: 0x0003_1942,
+        }
+    );
+    assert!(nlas.contains(&InetNla::Shutdown(0)));
+    assert!(nlas.contains(&InetNla::SkV6Only(true)));
+    assert_eq!(
+        nlas.iter()
+            .filter(|nla| matches!(nla, InetNla::Other(_)))
+            .count(),
+        2
+    );
+}
+
+// nlmon capture on Linux 7.3.9 of the kernel's TIME_WAIT reply for the
+// controlled loopback connection 127.0.0.1:43221 -> 127.0.0.1:43220
+// (netlink header removed).
+const TIME_WAIT_RESPONSE: &[u8] = &[
+    0x02, 0x06, 0x03, 0x00, 0xa8, 0xd5, 0xa8, 0xd4, 0x7f, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x7f, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0xc0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0xff, 0xe9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn timewait_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(TIME_WAIT_RESPONSE, &header);
+
+    let SockDiagMessage::InetResponse(response) = message else {
+        panic!("expected an INET response");
+    };
+    assert_eq!(response.header.state, TCP_TIME_WAIT);
+    assert_eq!(
+        response.header.timer,
+        Some(Timer::TimeWait {
+            expires: Duration::from_millis(0xe9ff),
+        })
+    );
+    assert_eq!(response.header.socket_id.source_port, 43221);
+    assert_eq!(response.header.socket_id.destination_port, 43220);
+}
+
+// nlmon capture on Linux 7.3.9 of the kernel reply for the controlled
+// listener bound to `/tmp/rust-netlink-sock-diag-nlmon.sock`
+// (netlink header removed).
+const UNIX_PATHNAME_RESPONSE: &[u8] = &[
+    0x01, 0x01, 0x0a, 0x00, 0x45, 0x19, 0x03, 0x00, 0x0c, 0xb0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x2b, 0x00, 0x00, 0x00, 0x2f, 0x74, 0x6d, 0x70,
+    0x2f, 0x72, 0x75, 0x73, 0x74, 0x2d, 0x6e, 0x65, 0x74, 0x6c, 0x69, 0x6e,
+    0x6b, 0x2d, 0x73, 0x6f, 0x63, 0x6b, 0x2d, 0x64, 0x69, 0x61, 0x67, 0x2d,
+    0x6e, 0x6c, 0x6d, 0x6f, 0x6e, 0x2e, 0x73, 0x6f, 0x63, 0x6b, 0x00, 0x00,
+    0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,
+    0x05, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn unix_pathname_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(UNIX_PATHNAME_RESPONSE, &header);
+
+    let SockDiagMessage::UnixResponse(response) = message else {
+        panic!("expected a Unix response");
+    };
+    assert_eq!(
+        response.header,
+        UnixResponseHeader {
+            kind: SOCK_STREAM,
+            state: TCP_LISTEN,
+            inode: 0x0003_1945,
+            cookie: [0x0c, 0xb0, 0, 0, 0, 0, 0, 0],
+        }
+    );
+    match response.name() {
+        Some(UnixDiagName::Pathname(path)) => {
+            assert_eq!(
+                path,
+                OsStr::new("/tmp/rust-netlink-sock-diag-nlmon.sock")
+            );
+        }
+        _ => panic!("expected a filesystem socket name"),
+    }
+    assert_eq!(response.number_of_pending_connection(), Some(0));
+    assert_eq!(response.max_number_of_pending_connection(), Some(4));
+    assert!(response.nlas.contains(&UnixNla::Shutdown(0)));
+}
+
+// nlmon capture on Linux 7.3.9 of the kernel reply for the controlled
+// abstract listener `@rust-netlink-sock-diag-nlmon`
+// (netlink header removed).
+const UNIX_ABSTRACT_RESPONSE: &[u8] = &[
+    0x01, 0x01, 0x0a, 0x00, 0x48, 0x19, 0x03, 0x00, 0x18, 0xb0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x21, 0x00, 0x00, 0x00, 0x00, 0x72, 0x75, 0x73,
+    0x74, 0x2d, 0x6e, 0x65, 0x74, 0x6c, 0x69, 0x6e, 0x6b, 0x2d, 0x73, 0x6f,
+    0x63, 0x6b, 0x2d, 0x64, 0x69, 0x61, 0x67, 0x2d, 0x6e, 0x6c, 0x6d, 0x6f,
+    0x6e, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x04, 0x00, 0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn unix_abstract_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(UNIX_ABSTRACT_RESPONSE, &header);
+
+    let SockDiagMessage::UnixResponse(response) = message else {
+        panic!("expected a Unix response");
+    };
+    assert_eq!(response.header.inode, 0x0003_1948);
+    match response.name() {
+        Some(UnixDiagName::Abstract(name)) => {
+            assert_eq!(name, b"rust-netlink-sock-diag-nlmon");
+        }
+        _ => panic!("expected an abstract socket name"),
+    }
+    assert_eq!(response.number_of_pending_connection(), Some(0));
+    assert_eq!(response.max_number_of_pending_connection(), Some(4));
+}

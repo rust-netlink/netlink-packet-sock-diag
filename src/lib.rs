@@ -5,6 +5,9 @@ pub mod inet;
 pub mod message;
 pub mod unix;
 
+#[cfg(all(test, not(target_endian = "big")))]
+mod tests;
+
 pub use self::{
     constants::{
         AF_ALG, AF_APPLETALK, AF_ASH, AF_ATMPVC, AF_ATMSVC, AF_AX25,

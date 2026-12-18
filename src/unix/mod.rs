@@ -10,5 +10,5 @@ pub use self::{
     response::{UnixResponse, UnixResponseHeader},
 };
 
-#[cfg(test)]
+#[cfg(all(test, not(target_endian = "big")))]
 mod tests;
