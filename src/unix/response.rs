@@ -118,6 +118,13 @@ impl Parseable<[u8]> for UnixResponseHeader {
             )
             .into());
         }
+        if raw.pad != 0 {
+            return Err(format!(
+                "invalid Unix diagnostic response padding {}, expected 0",
+                raw.pad
+            )
+            .into());
+        }
 
         Ok(Self {
             kind: SocketKind::from(raw.kind),

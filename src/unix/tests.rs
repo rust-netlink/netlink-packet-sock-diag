@@ -444,3 +444,42 @@ fn unix_meminfo_round_trips_optional_words() {
         assert!(MemInfo::parse(&vec![0; len]).is_err());
     }
 }
+
+#[test]
+fn unix_names_reject_malformed_or_embedded_nul() {
+    let trailing = [b'/', 0, b'x'];
+    assert!(UnixDiagName::parse(&trailing).is_err());
+
+    for name in [
+        UnixDiagName::Pathname("bad\0path".into()),
+        UnixDiagName::Pathname("".into()),
+        UnixDiagName::Pathname("a".repeat(108).into()),
+        UnixDiagName::Abstract(vec![0; 108]),
+    ] {
+        let attribute =
+            UnixDiagAttribute::new(UnixDiagAttributeValue::Name(name));
+        let mut emitted = Vec::new();
+        assert!(attribute.emit(&mut emitted).is_err());
+    }
+
+    let maximum = UnixDiagName::Pathname("a".repeat(107).into());
+    let attribute =
+        UnixDiagAttribute::new(UnixDiagAttributeValue::Name(maximum));
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted.len(), 4 + 108);
+}
+
+#[test]
+fn unix_reserved_header_fields_must_be_zero() {
+    let mut request = SOCKET_INFO_BUF;
+    request[1] = 1;
+    assert!(UnixRequest::parse(&request[..]).is_err());
+    request[1] = 0;
+    request[2] = 1;
+    assert!(UnixRequest::parse(&request[..]).is_err());
+
+    let mut response = LISTENING_BUF;
+    response[3] = 1;
+    assert!(UnixResponse::parse(&response[..]).is_err());
+}

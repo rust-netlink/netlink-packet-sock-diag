@@ -156,6 +156,21 @@ impl Parseable<[u8]> for UnixRequest {
             )
             .into());
         }
+        if raw.protocol != 0 {
+            return Err(format!(
+                "unsupported Unix diagnostic protocol {}: expected 0",
+                raw.protocol
+            )
+            .into());
+        }
+        let pad = raw.pad;
+        if pad != 0 {
+            return Err(format!(
+                "invalid Unix diagnostic request padding {}, expected 0",
+                pad
+            )
+            .into());
+        }
 
         Ok(Self {
             state_flags: StateFlags::from_bits_retain(raw.state_flags),

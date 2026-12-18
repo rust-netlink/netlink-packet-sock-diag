@@ -12,9 +12,8 @@ use crate::{
     inet::{
         attributes::InetDiagAttributeValue as InetAttributeValue,
         InetDiagRequestAttributeValue as InetRequestValue,
-        InetDiagSocketOptionFlags, InetResponse, InetResponseHeader,
-        IpProtocol, RawProtocol, SocketCookie, SocketId, SocketIdV6,
-        SocketState, Timer,
+        InetDiagSocketOptionFlags, InetResponseHeader, IpProtocol, RawProtocol,
+        SocketCookie, SocketId, SocketIdV6, SocketState, Timer,
     },
     unix::{
         attributes::{

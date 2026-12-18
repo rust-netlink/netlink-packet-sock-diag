@@ -12,9 +12,10 @@ use crate::{
     inet::{
         attributes::{
             InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
-            InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
-            InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
-            InetDiagSkBpfStorages, InetSkBpfStorageValue, MemInfo,
+            InetDiagSkBpfStorageAttributeValue, InetDiagSkBpfStorageEntry,
+            InetDiagSkBpfStorageEntryValue, InetDiagSkBpfStorages,
+            InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
+            InetUlpInfoAttributeValue, MemInfo,
         },
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
         IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
@@ -552,4 +553,37 @@ fn bpf_storage_entries_round_trip_with_nested_attributes() {
         storage.map_value().unwrap().as_bytes(),
         &[0xaa, 0xbb, 0xcc, 0xdd]
     );
+}
+
+#[test]
+fn congestion_names_require_strict_nul_termination() {
+    for raw in [
+        // Embedded NUL followed by trailing text.
+        &[0x08, 0x00, 0x04, 0x00, b'c', b'u', 0, b'x'][..],
+        // Missing terminating NUL.
+        &[0x06, 0x00, 0x04, 0x00, b'c', b'u'][..],
+    ] {
+        let buffer = NlaBuffer::new(raw).unwrap();
+        assert!(InetDiagAttribute::parse(&buffer).is_err());
+    }
+
+    for value in ["a\0b".to_owned(), "a".repeat(16)] {
+        let attribute =
+            InetDiagAttribute::new(InetDiagAttributeValue::Congestion(value));
+        let mut emitted = Vec::new();
+        assert!(attribute.emit(&mut emitted).is_err());
+    }
+}
+
+#[test]
+fn ulp_names_reject_embedded_nul_and_excessive_length() {
+    for value in ["bad\0name".to_owned(), "a".repeat(16)] {
+        let info = InetUlpInfo::new(vec![InetUlpInfoAttribute::new(
+            InetUlpInfoAttributeValue::Name(value),
+        )]);
+        let attribute =
+            InetDiagAttribute::new(InetDiagAttributeValue::UlpInfo(info));
+        let mut emitted = Vec::new();
+        assert!(attribute.emit(&mut emitted).is_err());
+    }
 }
