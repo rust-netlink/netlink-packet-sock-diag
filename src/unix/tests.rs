@@ -2,12 +2,11 @@
 
 use lazy_static::lazy_static;
 use netlink_packet_core::{Emitable, Parseable};
-use smallvec::smallvec;
 
 use crate::{
     constants::*,
     unix::{
-        nlas::{MemInfo, Nla, UnixDiagName, Vfs},
+        attributes::{MemInfo, UnixDiagAttribute, UnixDiagName, Vfs},
         ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
         UnixRequest, UnixResponse, UnixResponseHeader,
     },
@@ -41,10 +40,12 @@ lazy_static! {
             inode: 20238,
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
-        nlas: smallvec![
-            Nla::Name(UnixDiagName::Pathname("/tmp/.ICE-unix/1151".into())),
-            Nla::ReceiveQueueLength(0, 128),
-            Nla::Shutdown(ShutdownFlags::empty()),
+        attributes: vec![
+            UnixDiagAttribute::Name(UnixDiagName::Pathname(
+                "/tmp/.ICE-unix/1151".into()
+            )),
+            UnixDiagAttribute::ReceiveQueueLength(0, 128),
+            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }
@@ -100,7 +101,7 @@ fn unknown_kind_state_and_shutdown_bits_round_trip() {
     assert_eq!(parsed.header.kind, SocketKind::Other(0x7e));
     assert_eq!(parsed.header.state, SocketState::Other(0x7f));
     assert_eq!(
-        parsed.shutdown_state(),
+        parsed.shutdown_flags(),
         Some(ShutdownFlags::from_bits_retain(0xff))
     );
 
@@ -117,11 +118,13 @@ lazy_static! {
             inode: 31927,
             cookie: [0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
         },
-        nlas: smallvec![
-            Nla::Name(UnixDiagName::Pathname("/run/user/1000/bus".into())),
-            Nla::Peer(31062),
-            Nla::ReceiveQueueLength(0, 0),
-            Nla::Shutdown(ShutdownFlags::empty()),
+        attributes: vec![
+            UnixDiagAttribute::Name(UnixDiagName::Pathname(
+                "/run/user/1000/bus".into()
+            )),
+            UnixDiagAttribute::Peer(31062),
+            UnixDiagAttribute::ReceiveQueueLength(0, 0),
+            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }
@@ -174,7 +177,7 @@ fn emit_established() {
 #[test]
 fn connected_socket_uses_second_rqlen_word_for_send_queue() {
     let mut response = (*ESTABLISHED).clone();
-    response.nlas = smallvec![Nla::ReceiveQueueLength(17, 29)];
+    response.attributes = vec![UnixDiagAttribute::ReceiveQueueLength(17, 29)];
 
     assert_eq!(response.receive_queue_size(), Some(17));
     assert_eq!(response.send_queue_size(), Some(29));
@@ -187,7 +190,7 @@ fn vfs_fields_are_accessible() {
         device: 7,
     };
     let mut response = (*ESTABLISHED).clone();
-    response.nlas = smallvec![Nla::Vfs(vfs)];
+    response.attributes = vec![UnixDiagAttribute::Vfs(vfs)];
 
     assert_eq!(response.vfs(), Some(&vfs));
     assert_eq!(vfs.inode, 42);
@@ -197,7 +200,7 @@ fn vfs_fields_are_accessible() {
 #[test]
 fn max_datagram_size_excludes_unix_datagram_overhead() {
     let mut response = (*ESTABLISHED).clone();
-    response.nlas = smallvec![Nla::MemInfo(MemInfo {
+    response.attributes = vec![UnixDiagAttribute::MemInfo(MemInfo {
         so_rcvbuf: 0,
         max_datagram_size: 4096,
         alloc: 0,
@@ -245,7 +248,8 @@ fn parse_rejects_non_unix_response_family() {
 #[test]
 fn pending_connections_round_trip() {
     let mut expected = (*LISTENING).clone();
-    expected.nlas = smallvec![Nla::PendingConnections(vec![11, 22])];
+    expected.attributes =
+        vec![UnixDiagAttribute::PendingConnections(vec![11, 22])];
 
     let mut payload = Vec::new();
     expected.emit(&mut payload).unwrap();
@@ -285,7 +289,7 @@ fn parse_uid_response_from_nlmon_capture() {
 
     let parsed = UnixResponse::parse(&payload).unwrap();
     assert_eq!(parsed.uid(), Some(1000));
-    assert_eq!(parsed.shutdown_state(), Some(ShutdownFlags::empty()));
+    assert_eq!(parsed.shutdown_flags(), Some(ShutdownFlags::empty()));
 
     let mut buf = Vec::new();
     parsed.emit(&mut buf).unwrap();
@@ -300,12 +304,12 @@ lazy_static! {
             inode: 20238,
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
-        nlas: smallvec![
-            Nla::Name(UnixDiagName::Abstract(
+        attributes: vec![
+            UnixDiagAttribute::Name(UnixDiagName::Abstract(
                 "1c1440c5f5e2a52e/bus/systemd/\0/bus-api-user".into()
             )),
-            Nla::ReceiveQueueLength(0, 128),
-            Nla::Shutdown(ShutdownFlags::empty()),
+            UnixDiagAttribute::ReceiveQueueLength(0, 128),
+            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }

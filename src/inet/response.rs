@@ -6,12 +6,13 @@ use netlink_packet_core::{
     DecodeError, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
     NlasIterator, Parseable, ParseableParametrized,
 };
-use smallvec::SmallVec;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId},
+    inet::{
+        attributes::InetDiagAttribute, socket_id::SocketIdBuffer, SocketId,
+    },
     types::{AddressFamily, SocketState},
 };
 
@@ -236,7 +237,7 @@ impl Emitable for InetResponseHeader {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InetResponse {
     pub header: InetResponseHeader,
-    pub nlas: SmallVec<[Nla; 8]>,
+    pub attributes: Vec<InetDiagAttribute>,
 }
 
 impl Parseable<[u8]> for InetResponse {
@@ -251,22 +252,22 @@ impl Parseable<[u8]> for InetResponse {
         let header =
             InetResponseHeader::parse(&payload[..INET_RESPONSE_HEADER_LEN])
                 .context("failed to parse inet response header")?;
-        let mut nlas = SmallVec::new();
+        let mut attributes = Vec::new();
         for nla_buf in NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?
         {
-            nlas.push(
-                Nla::parse(&nla_buf)
-                    .context("failed to parse inet response NLAs")?,
+            attributes.push(
+                InetDiagAttribute::parse(&nla_buf)
+                    .context("failed to parse inet response attributes")?,
             );
         }
-        Ok(InetResponse { header, nlas })
+        Ok(InetResponse { header, attributes })
     }
 }
 
 impl Emitable for InetResponse {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         self.header.emit_nested(out)?;
-        self.nlas.as_slice().emit_nested(out)?;
+        self.attributes.as_slice().emit_nested(out)?;
         Ok(())
     }
 }

@@ -4,14 +4,14 @@ use std::{net::Ipv4Addr, time::Duration};
 
 use lazy_static::lazy_static;
 use netlink_packet_core::{Emitable, Parseable};
-use smallvec::smallvec;
 
 use crate::{
     constants::*,
     inet::{
-        nlas::Nla, ExtensionFlags, InetRequest, InetResponse,
-        InetResponseHeader, IpProtocol, ShutdownFlags, SocketCookie, SocketId,
-        SocketIdV4, SocketIdV6, SocketState, StateFlags, Timer,
+        attributes::InetDiagAttribute, ExtensionFlags, InetRequest,
+        InetResponse, InetResponseHeader, IpProtocol, ShutdownFlags,
+        SocketCookie, SocketId, SocketIdV4, SocketIdV6, SocketState,
+        StateFlags, Timer,
     },
     AddressFamily,
 };
@@ -96,7 +96,7 @@ lazy_static! {
                 ]),
             }),
         },
-        nlas: smallvec![Nla::Shutdown(ShutdownFlags::empty())],
+        attributes: vec![InetDiagAttribute::Shutdown(ShutdownFlags::empty())],
     };
 }
 
@@ -125,7 +125,7 @@ static RESP_TCP_BUF: [u8; 80] = [
     0xe8, 0x03, 0x00, 0x00, // uid
     0xa8, 0xda, 0x29, 0x00, // inode
 
-    // nlas
+    // attributes
     0x05, 0x00, // length = 5
     0x08, 0x00, // type = 8
     0x00, // value (0)

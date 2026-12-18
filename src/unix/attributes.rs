@@ -60,7 +60,7 @@ impl Emitable for UnixDiagName {
 }
 
 #[derive(Debug, Eq, PartialEq, Clone)]
-pub enum Nla {
+pub enum UnixDiagAttribute {
     /// Name to which the socket was bound. This attribute is known as
     /// `UNIX_DIAG_NAME` in the kernel.
     Name(UnixDiagName),
@@ -83,7 +83,7 @@ pub enum Nla {
     /// For **listening** sockets:
     ///
     /// - the first the number is the number of pending connections. It should
-    ///   be equal to `Nla::PendingConnections` value's length.
+    ///   be equal to [`UnixDiagAttribute::PendingConnections`] value's length.
     /// - the second number is the backlog queue maximum length, which equals
     ///   to the value passed as the second argument to `listen(2)`
     ///
@@ -327,9 +327,9 @@ impl Emitable for MemInfo {
     }
 }
 
-impl netlink_packet_core::Nla for Nla {
+impl netlink_packet_core::Nla for UnixDiagAttribute {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        use self::Nla::*;
+        use self::UnixDiagAttribute::*;
         match *self {
             Name(ref s) => s.emit_nested(out)?,
             Vfs(ref value) => value.emit_nested(out)?,
@@ -352,7 +352,7 @@ impl netlink_packet_core::Nla for Nla {
     }
 
     fn kind(&self) -> u16 {
-        use self::Nla::*;
+        use self::UnixDiagAttribute::*;
         match *self {
             Name(_) => UNIX_DIAG_NAME,
             Vfs(_) => UNIX_DIAG_VFS,
@@ -367,7 +367,7 @@ impl netlink_packet_core::Nla for Nla {
     }
 }
 
-impl<'a> Parseable<NlaBuffer<'a>> for Nla {
+impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
         Ok(match buf.kind_bare() {

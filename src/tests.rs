@@ -10,11 +10,12 @@ use netlink_packet_core::{
 use crate::{
     constants::*,
     inet::{
-        nlas::Nla as InetNla, InetResponse, InetResponseHeader, SocketCookie,
-        SocketId, SocketIdV6, SocketState, Timer,
+        attributes::InetDiagAttribute as InetAttribute, InetResponse,
+        InetResponseHeader, SocketCookie, SocketId, SocketIdV6, SocketState,
+        Timer,
     },
     unix::{
-        nlas::{Nla as UnixNla, UnixDiagName},
+        attributes::{UnixDiagAttribute as UnixAttribute, UnixDiagName},
         ShutdownFlags, SocketKind, UnixResponseHeader,
     },
     AddressFamily, SockDiagMessage,
@@ -84,7 +85,7 @@ fn inet6_response_from_nlmon_capture_round_trips() {
     let SockDiagMessage::InetResponse(response) = message else {
         panic!("expected an INET response");
     };
-    let InetResponse { header, nlas } = *response;
+    let InetResponse { header, attributes } = *response;
     assert_eq!(
         header,
         InetResponseHeader {
@@ -104,11 +105,14 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             inode: 0x0003_1942,
         }
     );
-    assert!(nlas.contains(&InetNla::Shutdown(ShutdownFlags::empty())));
-    assert!(nlas.contains(&InetNla::SkV6Only(true)));
+    assert!(
+        attributes.contains(&InetAttribute::Shutdown(ShutdownFlags::empty()))
+    );
+    assert!(attributes.contains(&InetAttribute::SkV6Only(true)));
     assert_eq!(
-        nlas.iter()
-            .filter(|nla| matches!(nla, InetNla::Other(_)))
+        attributes
+            .iter()
+            .filter(|attribute| matches!(attribute, InetAttribute::Other(_)))
             .count(),
         2
     );
@@ -205,11 +209,11 @@ fn unix_pathname_response_from_nlmon_capture_round_trips() {
         }
         _ => panic!("expected a filesystem socket name"),
     }
-    assert_eq!(response.number_of_pending_connection(), Some(0));
-    assert_eq!(response.max_number_of_pending_connection(), Some(4));
+    assert_eq!(response.number_of_pending_connections(), Some(0));
+    assert_eq!(response.max_number_of_pending_connections(), Some(4));
     assert!(response
-        .nlas
-        .contains(&UnixNla::Shutdown(ShutdownFlags::empty())));
+        .attributes
+        .contains(&UnixAttribute::Shutdown(ShutdownFlags::empty())));
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply for the controlled
@@ -239,6 +243,6 @@ fn unix_abstract_response_from_nlmon_capture_round_trips() {
         }
         _ => panic!("expected an abstract socket name"),
     }
-    assert_eq!(response.number_of_pending_connection(), Some(0));
-    assert_eq!(response.max_number_of_pending_connection(), Some(4));
+    assert_eq!(response.number_of_pending_connections(), Some(0));
+    assert_eq!(response.max_number_of_pending_connections(), Some(4));
 }

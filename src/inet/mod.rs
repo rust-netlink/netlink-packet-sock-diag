@@ -4,9 +4,10 @@ mod request;
 mod response;
 mod socket_id;
 
-pub mod nlas;
+pub mod attributes;
 
 pub use self::{
+    attributes::InetDiagAttribute,
     request::{ExtensionFlags, InetRequest, StateFlags},
     response::{InetResponse, InetResponseHeader, Timer},
     socket_id::{SocketCookie, SocketId, SocketIdV4, SocketIdV6, NO_COOKIE},

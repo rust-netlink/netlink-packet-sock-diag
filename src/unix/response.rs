@@ -5,13 +5,12 @@ use std::mem::size_of;
 use netlink_packet_core::{
     DecodeError, EmitWriter, Emitable, ErrorContext, NlasIterator, Parseable,
 };
-use smallvec::SmallVec;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
     types::{ShutdownFlags, SocketKind, SocketState},
-    unix::nlas::{MemInfo, Nla, UnixDiagName, Vfs},
+    unix::attributes::{MemInfo, UnixDiagAttribute, UnixDiagName, Vfs},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -103,13 +102,13 @@ impl Emitable for UnixResponseHeader {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct UnixResponse {
     pub header: UnixResponseHeader,
-    pub nlas: SmallVec<[Nla; 8]>,
+    pub attributes: Vec<UnixDiagAttribute>,
 }
 
 impl UnixResponse {
     pub fn peer(&self) -> Option<u32> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::Peer(inode) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::Peer(inode) = attribute {
                 Some(*inode)
             } else {
                 None
@@ -118,8 +117,8 @@ impl UnixResponse {
     }
 
     pub fn name(&self) -> Option<&UnixDiagName> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::Name(name) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::Name(name) = attribute {
                 Some(name)
             } else {
                 None
@@ -128,8 +127,10 @@ impl UnixResponse {
     }
 
     pub fn pending_connections(&self) -> Option<&[u32]> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::PendingConnections(connections) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::PendingConnections(connections) =
+                attribute
+            {
                 Some(&connections[..])
             } else {
                 None
@@ -138,8 +139,8 @@ impl UnixResponse {
     }
 
     pub fn vfs(&self) -> Option<&Vfs> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::Vfs(vfs) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::Vfs(vfs) = attribute {
                 Some(vfs)
             } else {
                 None
@@ -148,8 +149,8 @@ impl UnixResponse {
     }
 
     pub fn mem_info(&self) -> Option<MemInfo> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::MemInfo(mem_info) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::MemInfo(mem_info) = attribute {
                 Some(*mem_info)
             } else {
                 None
@@ -157,10 +158,10 @@ impl UnixResponse {
         })
     }
 
-    pub fn shutdown_state(&self) -> Option<ShutdownFlags> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::Shutdown(shutdown_state) = nla {
-                Some(*shutdown_state)
+    pub fn shutdown_flags(&self) -> Option<ShutdownFlags> {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::Shutdown(flags) = attribute {
+                Some(*flags)
             } else {
                 None
             }
@@ -168,8 +169,8 @@ impl UnixResponse {
     }
 
     pub fn uid(&self) -> Option<u32> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::Uid(uid) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::Uid(uid) = attribute {
                 Some(*uid)
             } else {
                 None
@@ -178,8 +179,8 @@ impl UnixResponse {
     }
 
     fn receive_queue_length(&self) -> Option<(u32, u32)> {
-        self.nlas.iter().find_map(|nla| {
-            if let Nla::ReceiveQueueLength(x, y) = nla {
+        self.attributes.iter().find_map(|attribute| {
+            if let UnixDiagAttribute::ReceiveQueueLength(x, y) = attribute {
                 Some((*x, *y))
             } else {
                 None
@@ -187,7 +188,7 @@ impl UnixResponse {
         })
     }
 
-    pub fn number_of_pending_connection(&self) -> Option<u32> {
+    pub fn number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(n, _)| n)
         } else {
@@ -195,7 +196,7 @@ impl UnixResponse {
         }
     }
 
-    pub fn max_number_of_pending_connection(&self) -> Option<u32> {
+    pub fn max_number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(_, n)| n)
         } else {
@@ -245,22 +246,22 @@ impl Parseable<[u8]> for UnixResponse {
         let header =
             UnixResponseHeader::parse(&payload[..UNIX_RESPONSE_HEADER_LEN])
                 .context("failed to parse unix response header")?;
-        let mut nlas = SmallVec::new();
+        let mut attributes = Vec::new();
         for nla_buf in NlasIterator::new(&payload[UNIX_RESPONSE_HEADER_LEN..])?
         {
-            nlas.push(
-                Nla::parse(&nla_buf)
-                    .context("failed to parse unix response NLAs")?,
+            attributes.push(
+                UnixDiagAttribute::parse(&nla_buf)
+                    .context("failed to parse unix response attributes")?,
             );
         }
-        Ok(UnixResponse { header, nlas })
+        Ok(UnixResponse { header, attributes })
     }
 }
 
 impl Emitable for UnixResponse {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         self.header.emit_nested(out)?;
-        self.nlas.as_slice().emit_nested(out)?;
+        self.attributes.as_slice().emit_nested(out)?;
         Ok(())
     }
 }

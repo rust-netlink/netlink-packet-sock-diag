@@ -3,9 +3,10 @@
 mod request;
 mod response;
 
-pub mod nlas;
+pub mod attributes;
 
 pub use self::{
+    attributes::UnixDiagAttribute,
     request::{ShowFlags, StateFlags, UnixRequest},
     response::{UnixResponse, UnixResponseHeader},
 };
