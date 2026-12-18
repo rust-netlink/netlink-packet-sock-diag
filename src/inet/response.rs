@@ -11,7 +11,12 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     constants::*,
     inet::{
-        attributes::InetDiagAttribute, socket_id::SocketIdBuffer, SocketId,
+        attributes::{
+            InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorages,
+            InetDiagSocketOptions, InetUlpInfo,
+        },
+        socket_id::SocketIdBuffer,
+        SocketId,
     },
     types::{AddressFamily, SocketState},
 };
@@ -329,6 +334,56 @@ impl InetResponse {
     pub fn push_attribute(mut self, attribute: InetDiagAttribute) -> Self {
         self.attributes.push(attribute);
         self
+    }
+
+    /// Return the decoded ULP information attribute.
+    pub fn ulp_info(&self) -> Option<&InetUlpInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::UlpInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the decoded socket-local BPF storage attributes.
+    pub fn sk_bpf_storages(&self) -> Option<&InetDiagSkBpfStorages> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::SkBpfStorages(storages) =
+                &attribute.value
+            {
+                Some(storages)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the socket owner's cgroup v2 ID.
+    pub fn cgroup_id(&self) -> Option<u64> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::CgroupId(cgroup_id) =
+                &attribute.value
+            {
+                Some(*cgroup_id)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the decoded packed socket options.
+    pub fn socket_options(&self) -> Option<&InetDiagSocketOptions> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::SocketOptions(options) =
+                &attribute.value
+            {
+                Some(options)
+            } else {
+                None
+            }
+        })
     }
 }
 

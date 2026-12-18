@@ -10,7 +10,12 @@ use netlink_packet_core::{
 use crate::{
     constants::*,
     inet::{
-        attributes::{InetDiagAttribute, InetDiagAttributeValue, MemInfo},
+        attributes::{
+            InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
+            InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
+            InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
+            InetDiagSkBpfStorages, InetSkBpfStorageValue, MemInfo,
+        },
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
         IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
         SocketIdV4, SocketIdV6, SocketState, StateFlags, TcpCongestionState,
@@ -487,4 +492,64 @@ fn tcp_info_retains_future_trailing_bytes() {
     let mut emitted = Vec::new();
     info.emit(&mut emitted).unwrap();
     assert_eq!(emitted, extended);
+}
+
+// `INET_DIAG_ULP_INFO` attribute extracted from a Linux 7.3.9 `nlmon`
+// capture of `ss -4 -tani` for an `espintcp` socket.
+const ULP_INFO_NLA_CAPTURE: &[u8] = &[
+    0x14, 0x00, 0x13, 0x00, 0x0d, 0x00, 0x01, 0x00, 0x65, 0x73, 0x70, 0x69,
+    0x6e, 0x74, 0x63, 0x70, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn ulp_info_from_nlmon_capture_round_trips() {
+    let buffer = NlaBuffer::new(ULP_INFO_NLA_CAPTURE).unwrap();
+    let attribute = InetDiagAttribute::parse(&buffer).unwrap();
+    let InetDiagAttributeValue::UlpInfo(info) = &attribute.value else {
+        panic!("expected ULP info");
+    };
+    assert_eq!(info.name(), Some("espintcp"));
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, ULP_INFO_NLA_CAPTURE);
+}
+
+#[test]
+fn bpf_storage_entries_round_trip_with_nested_attributes() {
+    let storage = InetDiagSkBpfStorage::new(vec![
+        InetDiagSkBpfStorageAttributeValue::MapId(7).into(),
+        InetDiagSkBpfStorageAttributeValue::MapValue(
+            InetSkBpfStorageValue::new(vec![0xaa, 0xbb, 0xcc, 0xdd]),
+        )
+        .into(),
+    ]);
+    let entry = InetDiagSkBpfStorageEntry::new(
+        InetDiagSkBpfStorageEntryValue::Storage(storage),
+    )
+    .with_flags(NlaFlags::NESTED);
+    let attribute =
+        InetDiagAttribute::new(InetDiagAttributeValue::SkBpfStorages(
+            InetDiagSkBpfStorages::new(vec![entry]),
+        ))
+        .with_flags(NlaFlags::NESTED);
+
+    let mut raw = Vec::new();
+    attribute.emit(&mut raw).unwrap();
+    let buffer = NlaBuffer::new(&raw).unwrap();
+    let parsed = InetDiagAttribute::parse(&buffer).unwrap();
+    assert_eq!(parsed, attribute);
+    let InetDiagAttributeValue::SkBpfStorages(storages) = &parsed.value else {
+        panic!("expected BPF storages");
+    };
+    let InetDiagSkBpfStorageEntryValue::Storage(storage) =
+        &storages.attributes[0].value
+    else {
+        panic!("expected storage entry");
+    };
+    assert_eq!(storage.map_id(), Some(7));
+    assert_eq!(
+        storage.map_value().unwrap().as_bytes(),
+        &[0xaa, 0xbb, 0xcc, 0xdd]
+    );
 }

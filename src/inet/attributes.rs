@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 
-use std::{convert::TryFrom, mem::size_of};
+use std::{convert::TryFrom, ffi::CStr, mem::size_of};
 
+use bitflags::bitflags;
 use netlink_packet_core::{
-    append_u32, parse_string, parse_u32, parse_u8, DecodeError, DefaultNla,
-    EmitWriter, Emitable, EncodeErrorKind, ErrorContext, IpProtocol, Nla,
-    NlaBuffer, Parseable,
+    append_u32, append_u64, parse_string, parse_u32, parse_u64, parse_u8,
+    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeErrorKind,
+    ErrorContext, IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -307,6 +308,646 @@ impl Emitable for MemInfo {
     }
 }
 
+bitflags! {
+    /// First byte of `struct inet_diag_sockopt`.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+    pub struct InetDiagSocketOptionFlags: u8 {
+        /// Receive errors are enabled.
+        const RECV_ERR = 1 << 0;
+        /// The socket is an inet connection socket.
+        const IS_ICSK = 1 << 1;
+        /// Freebind is enabled.
+        const FREE_BIND = 1 << 2;
+        /// IP header inclusion is enabled.
+        const HDR_INCL = 1 << 3;
+        /// Multicast loopback is enabled.
+        const MC_LOOP = 1 << 4;
+        /// Transparent socket mode is enabled.
+        const TRANSPARENT = 1 << 5;
+        /// Multicast packets are received from all interfaces.
+        const MC_ALL = 1 << 6;
+        /// Fragmentation is disabled.
+        const NODE_FRAG = 1 << 7;
+    }
+}
+
+bitflags! {
+    /// Second byte of `struct inet_diag_sockopt`.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+    pub struct InetDiagSocketExtendedOptionFlags: u8 {
+        /// Binding may choose a port later.
+        const BIND_ADDRESS_NO_PORT = 1 << 0;
+        /// RFC 4884 ICMP extensions are reported.
+        const RECV_ERR_RFC4884 = 1 << 1;
+        /// Connect is deferred to the first write.
+        const DEFER_CONNECT = 1 << 2;
+    }
+}
+
+/// Decoded `INET_DIAG_SOCKOPT` payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagSocketOptions {
+    /// First packed option byte.
+    pub flags: InetDiagSocketOptionFlags,
+    /// Second packed option byte.
+    pub extended_flags: InetDiagSocketExtendedOptionFlags,
+    /// Bytes beyond the two-byte UAPI structure.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagSocketOptions {
+    /// Construct options with no unknown trailing bytes.
+    pub fn new(
+        flags: InetDiagSocketOptionFlags,
+        extended_flags: InetDiagSocketExtendedOptionFlags,
+    ) -> Self {
+        Self {
+            flags,
+            extended_flags,
+            remains: Vec::new(),
+        }
+    }
+
+    fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let Some((flags, rest)) = payload.split_first() else {
+            return Err(DecodeError::buffer_too_small(0, 2));
+        };
+        let Some((extended_flags, remains)) = rest.split_first() else {
+            return Err(DecodeError::buffer_too_small(1, 2));
+        };
+        Ok(Self {
+            flags: InetDiagSocketOptionFlags::from_bits_retain(*flags),
+            extended_flags: InetDiagSocketExtendedOptionFlags::from_bits_retain(
+                *extended_flags,
+            ),
+            remains: remains.to_vec(),
+        })
+    }
+}
+
+impl Emitable for InetDiagSocketOptions {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        out.push(self.flags.bits());
+        out.push(self.extended_flags.bits());
+        append_bytes(out, &self.remains);
+        Ok(())
+    }
+}
+
+/// A raw nested TLS information payload inside `INET_DIAG_ULP_INFO`.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetUlpTlsInfo {
+    bytes: Vec<u8>,
+}
+
+impl InetUlpTlsInfo {
+    /// Construct from exact nested attribute bytes.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes }
+    }
+
+    /// Return the exact nested attribute bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Emitable for InetUlpTlsInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        append_bytes(out, &self.bytes);
+        Ok(())
+    }
+}
+
+/// A raw nested MPTCP information payload inside `INET_DIAG_ULP_INFO`.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetUlpMptcpInfo {
+    bytes: Vec<u8>,
+}
+
+impl InetUlpMptcpInfo {
+    /// Construct from exact nested attribute bytes.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes }
+    }
+
+    /// Return the exact nested attribute bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Emitable for InetUlpMptcpInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        append_bytes(out, &self.bytes);
+        Ok(())
+    }
+}
+
+/// Decoded `INET_DIAG_ULP_INFO` nested payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetUlpInfo {
+    /// Nested ULP attributes in wire order.
+    pub attributes: Vec<InetUlpInfoAttribute>,
+}
+
+impl InetUlpInfo {
+    /// Construct from nested ULP attributes.
+    pub fn new(attributes: Vec<InetUlpInfoAttribute>) -> Self {
+        Self { attributes }
+    }
+
+    /// Return the upper-layer protocol name when present.
+    pub fn name(&self) -> Option<&str> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpInfoAttributeValue::Name(name) = &attribute.value {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        })
+    }
+}
+
+impl Emitable for InetUlpInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.attributes.as_slice().emit_nested(out)
+    }
+}
+
+/// One nested attribute inside `INET_DIAG_ULP_INFO`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetUlpInfoAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// Decoded ULP information value.
+    pub value: InetUlpInfoAttributeValue,
+}
+
+impl InetUlpInfoAttribute {
+    /// Construct a nested ULP attribute with no NLA flags.
+    pub const fn new(value: InetUlpInfoAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set NLA flags.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl Default for InetUlpInfoAttribute {
+    fn default() -> Self {
+        Self::new(InetUlpInfoAttributeValue::default())
+    }
+}
+
+/// Decoded value of a nested ULP information attribute.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub enum InetUlpInfoAttributeValue {
+    /// `INET_ULP_INFO_UNSPEC` opaque payload.
+    Unspec(Vec<u8>),
+    /// `INET_ULP_INFO_NAME` NUL-terminated protocol name.
+    Name(String),
+    /// `INET_ULP_INFO_TLS` nested TLS attributes.
+    Tls(InetUlpTlsInfo),
+    /// `INET_ULP_INFO_MPTCP` nested MPTCP attributes.
+    Mptcp(InetUlpMptcpInfo),
+    /// An attribute not known to this crate.
+    Other(DefaultNla),
+}
+
+impl Default for InetUlpInfoAttributeValue {
+    fn default() -> Self {
+        Self::Unspec(Vec::new())
+    }
+}
+
+impl Nla for InetUlpInfoAttribute {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        match &self.value {
+            InetUlpInfoAttributeValue::Unspec(bytes) => {
+                append_bytes(out, bytes);
+                Ok(())
+            }
+            InetUlpInfoAttributeValue::Name(name) => {
+                if name.as_bytes().contains(&0) {
+                    return Err(EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        "ULP name contains an embedded NUL byte",
+                    ));
+                }
+                append_bytes(out, name.as_bytes());
+                out.push(0);
+                Ok(())
+            }
+            InetUlpInfoAttributeValue::Tls(info) => info.emit_nested(out),
+            InetUlpInfoAttributeValue::Mptcp(info) => info.emit_nested(out),
+            InetUlpInfoAttributeValue::Other(attribute) => {
+                attribute.emit_value(out)
+            }
+        }
+    }
+
+    fn kind(&self) -> u16 {
+        let kind = match &self.value {
+            InetUlpInfoAttributeValue::Unspec(_) => INET_ULP_INFO_UNSPEC,
+            InetUlpInfoAttributeValue::Name(_) => INET_ULP_INFO_NAME,
+            InetUlpInfoAttributeValue::Tls(_) => INET_ULP_INFO_TLS,
+            InetUlpInfoAttributeValue::Mptcp(_) => INET_ULP_INFO_MPTCP,
+            InetUlpInfoAttributeValue::Other(attribute) => attribute.kind(),
+        };
+        kind | self.flags.bits()
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetUlpInfoAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let payload = buf.value();
+        let value = match buf.kind_bare() {
+            INET_ULP_INFO_UNSPEC => {
+                InetUlpInfoAttributeValue::Unspec(payload.to_vec())
+            }
+            INET_ULP_INFO_NAME => {
+                let cstr =
+                    CStr::from_bytes_with_nul(payload).map_err(|err| {
+                        DecodeError::from(format!(
+                            "invalid INET_ULP_INFO_NAME: {err}"
+                        ))
+                    })?;
+                let name = cstr.to_str().map_err(|err| {
+                    DecodeError::from(format!(
+                        "INET_ULP_INFO_NAME is not UTF-8: {err}"
+                    ))
+                })?;
+                InetUlpInfoAttributeValue::Name(name.to_owned())
+            }
+            INET_ULP_INFO_TLS => InetUlpInfoAttributeValue::Tls(
+                InetUlpTlsInfo::new(payload.to_vec()),
+            ),
+            INET_ULP_INFO_MPTCP => InetUlpInfoAttributeValue::Mptcp(
+                InetUlpMptcpInfo::new(payload.to_vec()),
+            ),
+            _ => InetUlpInfoAttributeValue::Other(DefaultNla::new(
+                buf.kind_bare(),
+                payload.to_vec(),
+            )),
+        };
+        Ok(Self { flags, value })
+    }
+}
+
+fn parse_ulp_info(payload: &[u8]) -> Result<InetUlpInfo, DecodeError> {
+    let mut attributes = Vec::new();
+    for nla in NlasIterator::new(payload)? {
+        attributes.push(
+            InetUlpInfoAttribute::parse(&nla)
+                .context("invalid nested ULP attribute")?,
+        );
+    }
+    Ok(InetUlpInfo { attributes })
+}
+
+/// A raw byte value stored in a socket BPF storage map.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetSkBpfStorageValue {
+    bytes: Vec<u8>,
+}
+
+impl InetSkBpfStorageValue {
+    /// Construct from exact map value bytes.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self { bytes }
+    }
+
+    /// Return the exact map value bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl Emitable for InetSkBpfStorageValue {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        append_bytes(out, &self.bytes);
+        Ok(())
+    }
+}
+
+/// One socket-local BPF storage entry.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagSkBpfStorage {
+    /// Nested map attributes in wire order.
+    pub attributes: Vec<InetDiagSkBpfStorageAttribute>,
+}
+
+impl InetDiagSkBpfStorage {
+    /// Construct a storage entry from its nested attributes.
+    pub fn new(attributes: Vec<InetDiagSkBpfStorageAttribute>) -> Self {
+        Self { attributes }
+    }
+
+    /// Return the BPF map ID when present.
+    pub fn map_id(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagSkBpfStorageAttributeValue::MapId(map_id) =
+                &attribute.value
+            {
+                Some(*map_id)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the BPF map value when present.
+    pub fn map_value(&self) -> Option<&InetSkBpfStorageValue> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagSkBpfStorageAttributeValue::MapValue(value) =
+                &attribute.value
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    }
+}
+
+impl Emitable for InetDiagSkBpfStorage {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.attributes.as_slice().emit_nested(out)
+    }
+}
+
+/// One attribute inside a socket BPF storage entry.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetDiagSkBpfStorageAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// Decoded storage attribute value.
+    pub value: InetDiagSkBpfStorageAttributeValue,
+}
+
+impl InetDiagSkBpfStorageAttribute {
+    /// Construct an attribute with no NLA flags.
+    pub const fn new(value: InetDiagSkBpfStorageAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+}
+
+impl Default for InetDiagSkBpfStorageAttribute {
+    fn default() -> Self {
+        Self::new(InetDiagSkBpfStorageAttributeValue::default())
+    }
+}
+
+impl From<InetDiagSkBpfStorageAttributeValue>
+    for InetDiagSkBpfStorageAttribute
+{
+    fn from(value: InetDiagSkBpfStorageAttributeValue) -> Self {
+        Self::new(value)
+    }
+}
+
+/// Value of one attribute inside a socket BPF storage entry.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub enum InetDiagSkBpfStorageAttributeValue {
+    /// Eight-byte alignment padding.
+    Padding(Vec<u8>),
+    /// BPF map ID.
+    MapId(u32),
+    /// BPF map value.
+    MapValue(InetSkBpfStorageValue),
+    /// An attribute not known to this crate.
+    Other(DefaultNla),
+}
+
+impl Default for InetDiagSkBpfStorageAttributeValue {
+    fn default() -> Self {
+        Self::Padding(Vec::new())
+    }
+}
+
+impl Nla for InetDiagSkBpfStorageAttribute {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        match &self.value {
+            InetDiagSkBpfStorageAttributeValue::Padding(bytes) => {
+                append_bytes(out, bytes);
+                Ok(())
+            }
+            InetDiagSkBpfStorageAttributeValue::MapId(map_id) => {
+                append_u32(out, *map_id);
+                Ok(())
+            }
+            InetDiagSkBpfStorageAttributeValue::MapValue(value) => {
+                value.emit_nested(out)
+            }
+            InetDiagSkBpfStorageAttributeValue::Other(attribute) => {
+                attribute.emit_value(out)
+            }
+        }
+    }
+
+    fn kind(&self) -> u16 {
+        let kind = match &self.value {
+            InetDiagSkBpfStorageAttributeValue::Padding(_) => {
+                SK_DIAG_BPF_STORAGE_PAD
+            }
+            InetDiagSkBpfStorageAttributeValue::MapId(_) => {
+                SK_DIAG_BPF_STORAGE_MAP_ID
+            }
+            InetDiagSkBpfStorageAttributeValue::MapValue(_) => {
+                SK_DIAG_BPF_STORAGE_MAP_VALUE
+            }
+            InetDiagSkBpfStorageAttributeValue::Other(attribute) => {
+                attribute.kind()
+            }
+        };
+        kind | self.flags.bits()
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetDiagSkBpfStorageAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let payload = buf.value();
+        let value = match buf.kind_bare() {
+            SK_DIAG_BPF_STORAGE_PAD => {
+                InetDiagSkBpfStorageAttributeValue::Padding(payload.to_vec())
+            }
+            SK_DIAG_BPF_STORAGE_MAP_ID => {
+                InetDiagSkBpfStorageAttributeValue::MapId(
+                    parse_u32(payload).context("invalid BPF storage map ID")?,
+                )
+            }
+            SK_DIAG_BPF_STORAGE_MAP_VALUE => {
+                InetDiagSkBpfStorageAttributeValue::MapValue(
+                    InetSkBpfStorageValue::new(payload.to_vec()),
+                )
+            }
+            _ => InetDiagSkBpfStorageAttributeValue::Other(DefaultNla::new(
+                buf.kind_bare(),
+                payload.to_vec(),
+            )),
+        };
+        Ok(Self { flags, value })
+    }
+}
+
+fn parse_bpf_storage(
+    payload: &[u8],
+) -> Result<InetDiagSkBpfStorage, DecodeError> {
+    let mut attributes = Vec::new();
+    for nla in NlasIterator::new(payload)? {
+        attributes.push(
+            InetDiagSkBpfStorageAttribute::parse(&nla)
+                .context("invalid nested BPF storage attribute")?,
+        );
+    }
+    Ok(InetDiagSkBpfStorage { attributes })
+}
+
+/// Decoded `INET_DIAG_SK_BPF_STORAGES` nested payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagSkBpfStorages {
+    /// Per-map storage entries in wire order.
+    pub attributes: Vec<InetDiagSkBpfStorageEntry>,
+}
+
+impl InetDiagSkBpfStorages {
+    /// Construct a storage response from its entries.
+    pub fn new(attributes: Vec<InetDiagSkBpfStorageEntry>) -> Self {
+        Self { attributes }
+    }
+}
+
+impl Emitable for InetDiagSkBpfStorages {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.attributes.as_slice().emit_nested(out)
+    }
+}
+
+/// One entry inside `INET_DIAG_SK_BPF_STORAGES`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetDiagSkBpfStorageEntry {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// Decoded entry value.
+    pub value: InetDiagSkBpfStorageEntryValue,
+}
+
+impl Default for InetDiagSkBpfStorageEntry {
+    fn default() -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value: InetDiagSkBpfStorageEntryValue::Other(DefaultNla::new(
+                SK_DIAG_BPF_STORAGE_REP_NONE,
+                Vec::new(),
+            )),
+        }
+    }
+}
+
+impl InetDiagSkBpfStorageEntry {
+    /// Construct an entry with no NLA flags.
+    pub const fn new(value: InetDiagSkBpfStorageEntryValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set flags on the netlink attribute type word.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+/// Value of one entry inside `INET_DIAG_SK_BPF_STORAGES`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub enum InetDiagSkBpfStorageEntryValue {
+    /// A populated socket BPF storage entry.
+    Storage(InetDiagSkBpfStorage),
+    /// An attribute not known to this crate.
+    Other(DefaultNla),
+}
+
+impl Nla for InetDiagSkBpfStorageEntry {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        match &self.value {
+            InetDiagSkBpfStorageEntryValue::Storage(storage) => {
+                storage.emit_nested(out)
+            }
+            InetDiagSkBpfStorageEntryValue::Other(attribute) => {
+                attribute.emit_value(out)
+            }
+        }
+    }
+
+    fn kind(&self) -> u16 {
+        let kind = match &self.value {
+            InetDiagSkBpfStorageEntryValue::Storage(_) => SK_DIAG_BPF_STORAGE,
+            InetDiagSkBpfStorageEntryValue::Other(attribute) => {
+                attribute.kind()
+            }
+        };
+        kind | self.flags.bits()
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetDiagSkBpfStorageEntry {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let value = if buf.kind_bare() == SK_DIAG_BPF_STORAGE {
+            InetDiagSkBpfStorageEntryValue::Storage(
+                parse_bpf_storage(buf.value())
+                    .context("invalid SK_DIAG_BPF_STORAGE value")?,
+            )
+        } else {
+            InetDiagSkBpfStorageEntryValue::Other(DefaultNla::new(
+                buf.kind_bare(),
+                buf.value().to_vec(),
+            ))
+        };
+        Ok(Self { flags, value })
+    }
+}
+
+fn parse_bpf_storages(
+    payload: &[u8],
+) -> Result<InetDiagSkBpfStorages, DecodeError> {
+    let mut attributes = Vec::new();
+    for nla in NlasIterator::new(payload)? {
+        attributes.push(
+            InetDiagSkBpfStorageEntry::parse(&nla)
+                .context("invalid nested BPF storage entry")?,
+        );
+    }
+    Ok(InetDiagSkBpfStorages { attributes })
+}
+
 /// An inet sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
@@ -375,6 +1016,14 @@ pub enum InetDiagAttributeValue {
     Mark(u32),
     /// The class ID of the socket.
     ClassId(u32),
+    /// Upper-layer protocol information.
+    UlpInfo(InetUlpInfo),
+    /// Socket-local BPF storage data.
+    SkBpfStorages(InetDiagSkBpfStorages),
+    /// Unix cgroup v2 ID of the socket owner.
+    CgroupId(u64),
+    /// Packed `inet_diag_sockopt` flags.
+    SocketOptions(InetDiagSocketOptions),
     /// other attribute
     Other(DefaultNla),
 }
@@ -410,6 +1059,10 @@ impl InetDiagAttributeValue {
             SkV6Only(_) => INET_DIAG_SKV6ONLY,
             Mark(_) => INET_DIAG_MARK,
             ClassId(_) => INET_DIAG_CLASS_ID,
+            UlpInfo(_) => INET_DIAG_ULP_INFO,
+            SkBpfStorages(_) => INET_DIAG_SK_BPF_STORAGES,
+            CgroupId(_) => INET_DIAG_CGROUP_ID,
+            SocketOptions(_) => INET_DIAG_SOCKOPT,
             Other(attr) => attr.kind(),
         }
     }
@@ -441,6 +1094,10 @@ impl InetDiagAttributeValue {
             SkV6Only(value) => out.push((*value).into()),
             MemInfo(value) => value.emit_nested(out)?,
             Mark(value) | ClassId(value) => append_u32(out, *value),
+            UlpInfo(value) => value.emit_nested(out)?,
+            SkBpfStorages(value) => value.emit_nested(out)?,
+            CgroupId(value) => append_u64(out, *value),
+            SocketOptions(value) => value.emit_nested(out)?,
             Other(attr) => return attr.emit_value(out),
         }
         Ok(())
@@ -495,6 +1152,22 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
             INET_DIAG_CLASS_ID => Self::ClassId(
                 parse_u32(payload)
                     .context("invalid INET_DIAG_CLASS_ID value")?,
+            ),
+            INET_DIAG_ULP_INFO => Self::UlpInfo(
+                parse_ulp_info(payload)
+                    .context("invalid INET_DIAG_ULP_INFO value")?,
+            ),
+            INET_DIAG_SK_BPF_STORAGES => Self::SkBpfStorages(
+                parse_bpf_storages(payload)
+                    .context("invalid INET_DIAG_SK_BPF_STORAGES value")?,
+            ),
+            INET_DIAG_CGROUP_ID => Self::CgroupId(
+                parse_u64(payload)
+                    .context("invalid INET_DIAG_CGROUP_ID value")?,
+            ),
+            INET_DIAG_SOCKOPT => Self::SocketOptions(
+                InetDiagSocketOptions::parse(payload)
+                    .context("invalid INET_DIAG_SOCKOPT value")?,
             ),
             _ => {
                 Self::Other(DefaultNla::new(buf.kind_bare(), payload.to_vec()))
