@@ -7,12 +7,9 @@ use netlink_packet_core::{
 
 use crate::{
     unix::{
-        attributes::{
-            MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
-            UnixDiagRqLen, Vfs,
-        },
-        ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
-        UnixRequest, UnixResponse, UnixResponseHeader,
+        MemInfo, ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
+        UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName, UnixDiagRqLen,
+        UnixRequest, UnixResponse, UnixResponseHeader, Vfs,
     },
     NlaFlags, SocketCookie,
 };

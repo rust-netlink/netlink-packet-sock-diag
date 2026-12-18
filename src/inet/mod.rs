@@ -1,25 +1,12 @@
 // SPDX-License-Identifier: MIT
 
+mod attributes;
 mod request;
-/// INET and INET6 sock-diag request attributes.
-pub mod request_attributes;
+mod request_attributes;
 mod response;
 mod socket_id;
-/// Decoded Linux `struct tcp_info` payloads.
-pub mod tcp_info;
+mod tcp_info;
 
-/// INET and INET6 sock-diag response attributes.
-pub mod attributes;
-
-pub use self::request_attributes::{
-    InetDiagBpfStorageRequest, InetDiagBpfStorageRequestValue,
-    InetDiagBpfStorages, InetDiagBytecode, InetDiagRequestAttribute,
-    InetDiagRequestAttributeValue,
-};
-pub use self::tcp_info::{
-    TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
-    TcpInfoOptions, TcpWindowScale,
-};
 pub use self::{
     attributes::{
         InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
@@ -29,11 +16,20 @@ pub use self::{
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
         InetDiagSocketOptions, InetSkBpfStorageValue, InetUlpInfo,
         InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpInfo,
-        InetUlpTlsInfo,
+        InetUlpTlsInfo, LegacyMemInfo, MemInfo,
     },
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
+    request_attributes::{
+        InetDiagBpfStorageRequest, InetDiagBpfStorageRequestValue,
+        InetDiagBpfStorages, InetDiagBytecode, InetDiagRequestAttribute,
+        InetDiagRequestAttributeValue,
+    },
     response::{InetResponse, InetResponseHeader, Timer},
     socket_id::{SocketId, SocketIdV4, SocketIdV6},
+    tcp_info::{
+        TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
+        TcpInfoOptions, TcpWindowScale,
+    },
 };
 pub use crate::types::{
     AddressFamily, NlaFlags, ShutdownFlags, SocketCookie, SocketState,

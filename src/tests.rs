@@ -9,16 +9,15 @@ use netlink_packet_core::{
 
 use crate::{
     inet::{
-        attributes::InetDiagAttributeValue as InetAttributeValue,
+        InetDiagAttributeValue as InetAttributeValue,
         InetDiagRequestAttributeValue as InetRequestValue, InetDiagSkV6Only,
         InetDiagSocketOptionFlags, InetResponseHeader, IpProtocol, RawProtocol,
         SocketCookie, SocketId, SocketIdV6, SocketState, Timer,
     },
     unix::{
-        attributes::{
-            UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName, Vfs,
-        },
-        ShutdownFlags, SocketKind, UnixResponseHeader,
+        ShutdownFlags, SocketKind,
+        UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName,
+        UnixResponseHeader, Vfs,
     },
     AddressFamily, NlaFlags, SockDiagDirection, SockDiagMessage,
     SockDiagParseContext,

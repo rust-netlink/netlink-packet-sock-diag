@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 
+mod attributes;
 mod request;
 mod response;
 
-/// Unix-domain sock-diag response attributes.
-pub mod attributes;
-
 pub use self::{
-    attributes::{UnixDiagAttribute, UnixDiagAttributeValue},
+    attributes::{
+        MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
+        UnixDiagRqLen, Vfs,
+    },
     request::{ShowFlags, StateFlags, UnixRequest},
     response::{UnixResponse, UnixResponseHeader},
 };
