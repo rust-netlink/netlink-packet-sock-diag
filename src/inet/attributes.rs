@@ -274,23 +274,23 @@ impl MemInfo {
                 expected_lengths[2],
             )));
         }
-        let (words, remainder) = payload.as_chunks::<4>();
-        if !remainder.is_empty() {
+        let words = payload.chunks_exact(4);
+        if !words.remainder().is_empty() {
             return Err(DecodeError::from(
                 "INET_DIAG_SKMEMINFO is not word-aligned",
             ));
         }
         let word = |index: usize| -> Result<u32, DecodeError> {
             words
-                .get(index)
-                .copied()
-                .map(u32::from_ne_bytes)
+                .clone()
+                .nth(index)
                 .ok_or_else(|| {
                     DecodeError::buffer_too_small(
                         payload.len(),
                         (index + 1) * size_of::<u32>(),
                     )
                 })
+                .and_then(parse_u32)
         };
 
         Ok(Self {
