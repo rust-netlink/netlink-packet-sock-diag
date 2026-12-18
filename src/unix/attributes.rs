@@ -398,23 +398,23 @@ impl MemInfo {
                 expected_lengths[2],
             )));
         }
-        let (words, remainder) = payload.as_chunks::<4>();
-        if !remainder.is_empty() {
+        let words = payload.chunks_exact(4);
+        if !words.remainder().is_empty() {
             return Err(DecodeError::from(
                 "UNIX_DIAG_MEMINFO is not word-aligned",
             ));
         }
         let word = |index: usize| -> Result<u32, DecodeError> {
             words
-                .get(index)
-                .copied()
-                .map(u32::from_ne_bytes)
+                .clone()
+                .nth(index)
                 .ok_or_else(|| {
                     DecodeError::buffer_too_small(
                         payload.len(),
                         (index + 1) * size_of::<u32>(),
                     )
                 })
+                .and_then(parse_u32)
         };
         Ok(Self {
             sk_rmem_alloc: word(0)?,
@@ -526,14 +526,13 @@ impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttributeValue {
                 parse_u32(payload).context("invalid UNIX_DIAG_PEER value")?,
             ),
             UNIX_DIAG_ICONS => {
-                if !payload.len().is_multiple_of(4) {
+                if payload.len() % 4 != 0 {
                     return Err(DecodeError::from("invalid UNIX_DIAG_ICONS"));
                 }
-                let (chunks, _) = payload.as_chunks::<4>();
                 Self::PendingConnections(
-                    chunks
-                        .iter()
-                        .map(|chunk| parse_u32(chunk))
+                    payload
+                        .chunks_exact(4)
+                        .map(parse_u32)
                         .collect::<Result<Vec<_>, _>>()?,
                 )
             }

@@ -3,6 +3,7 @@ authors = ["Flier Lu <flier.lu@gmail.com>", "Corentin Henry <corentinhenry@gmail
 name = "netlink-packet-sock-diag"
 version = "0.5.0"
 edition = "2018"
+rust-version = "1.77"
 keywords = ["netlink", "linux", "sock_diag"]
 license = "MIT"
 readme = "README.md"
