@@ -387,7 +387,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
                     return Err(DecodeError::from("invalid UNIX_DIAG_ICONS"));
                 }
                 Self::PendingConnections(
-                    payload.chunks(4).map(|b| parse_u32(b).unwrap()).collect(),
+                    payload
+                        .chunks_exact(4)
+                        .map(parse_u32)
+                        .collect::<Result<Vec<_>, _>>()?,
                 )
             }
             UNIX_DIAG_RQLEN => {

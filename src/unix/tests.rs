@@ -222,6 +222,19 @@ fn parse_rejects_non_unix_response_family() {
 }
 
 #[test]
+fn pending_connections_round_trip() {
+    let mut expected = (*LISTENING).clone();
+    expected.nlas = smallvec![Nla::PendingConnections(vec![11, 22])];
+
+    let mut payload = Vec::new();
+    expected.emit(&mut payload).unwrap();
+
+    let parsed = UnixResponse::parse(&payload).unwrap();
+    assert_eq!(parsed, expected);
+    assert_eq!(parsed.pending_connections(), Some(&[11, 22][..]));
+}
+
+#[test]
 fn parse_uid_request_from_nlmon_capture() {
     // nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
     // (netlink header removed).
