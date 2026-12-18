@@ -9,17 +9,15 @@ use netlink_packet_core::{
 
 use crate::{
     inet::{
-        attributes::{
-            InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
-            InetDiagSkBpfStorageAttributeValue, InetDiagSkBpfStorageEntry,
-            InetDiagSkBpfStorageEntryValue, InetDiagSkBpfStorages,
-            InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
-            InetUlpInfoAttributeValue, MemInfo,
-        },
-        ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
-        IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
-        SocketIdV4, SocketIdV6, SocketState, StateFlags, TcpCongestionState,
-        TcpInfo, TcpInfoOptions, Timer,
+        ExtensionFlags, InetDiagAttribute, InetDiagAttributeValue,
+        InetDiagSkBpfStorage, InetDiagSkBpfStorageAttributeValue,
+        InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
+        InetDiagSkBpfStorages, InetRequest, InetResponse, InetResponseHeader,
+        InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
+        InetUlpInfoAttributeValue, IpProtocol, MemInfo, RawProtocol,
+        ShutdownFlags, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
+        SocketState, StateFlags, TcpCongestionState, TcpInfo, TcpInfoOptions,
+        Timer,
     },
     AddressFamily, NlaFlags,
 };
