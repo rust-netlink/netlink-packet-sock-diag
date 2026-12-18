@@ -386,10 +386,11 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
                 if !payload.len().is_multiple_of(4) {
                     return Err(DecodeError::from("invalid UNIX_DIAG_ICONS"));
                 }
+                let (chunks, _) = payload.as_chunks::<4>();
                 Self::PendingConnections(
-                    payload
-                        .chunks_exact(4)
-                        .map(parse_u32)
+                    chunks
+                        .iter()
+                        .map(|chunk| parse_u32(chunk))
                         .collect::<Result<Vec<_>, _>>()?,
                 )
             }
