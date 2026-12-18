@@ -9,7 +9,6 @@ use netlink_packet_core::{
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
-    constants::*,
     inet::{
         attributes::{
             InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorages,
@@ -22,6 +21,9 @@ use crate::{
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
+const AF_INET: u8 = libc::AF_INET as u8;
+const AF_INET6: u8 = libc::AF_INET6 as u8;
 
 /// The type of timer that is currently active for a TCP socket.
 #[derive(Debug, PartialEq, Eq, Clone)]

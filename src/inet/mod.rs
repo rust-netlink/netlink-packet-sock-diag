@@ -18,8 +18,7 @@ pub use self::request_attributes::{
 };
 pub use self::tcp_info::{
     TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
-    TcpInfoOptions, TcpWindowScale, TCP_INFO_BASE_LEN, TCP_INFO_CURRENT_LEN,
-    TCP_INFO_HISTORICAL_LEN,
+    TcpInfoOptions, TcpWindowScale,
 };
 pub use self::{
     attributes::{
@@ -38,7 +37,6 @@ pub use self::{
 };
 pub use crate::types::{
     AddressFamily, NlaFlags, ShutdownFlags, SocketCookie, SocketState,
-    NO_COOKIE,
 };
 pub use netlink_packet_core::IpProtocol;
 

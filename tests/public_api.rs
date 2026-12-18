@@ -31,8 +31,7 @@ use netlink_packet_sock_diag::{
         },
         tcp_info::{
             TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
-            TcpInfoOptions, TcpWindowScale, TCP_INFO_BASE_LEN,
-            TCP_INFO_CURRENT_LEN, TCP_INFO_HISTORICAL_LEN,
+            TcpInfoOptions, TcpWindowScale,
         },
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
         IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
@@ -46,10 +45,18 @@ use netlink_packet_sock_diag::{
         ShowFlags, UnixRequest, UnixResponse, UnixResponseHeader,
     },
     AddressFamily, NlaFlags, SockDiagDestroy, SockDiagDirection,
-    SockDiagMessage, SockDiagParseContext, SocketKind, AF_PACKET,
-    INET_ULP_INFO_UNSPEC, SK_DIAG_BPF_STORAGE_PAD,
-    SK_DIAG_BPF_STORAGE_REQ_NONE, SOCK_DESTROY, SOCK_DIAG_BY_FAMILY,
+    SockDiagMessage, SockDiagParseContext, SocketKind,
 };
+
+const SOCK_DIAG_BY_FAMILY: u16 = 20;
+const SOCK_DESTROY: u16 = 21;
+const AF_PACKET: u8 = libc::AF_PACKET as u8;
+const INET_ULP_INFO_UNSPEC: u16 = 0;
+const SK_DIAG_BPF_STORAGE_PAD: u16 = 1;
+const SK_DIAG_BPF_STORAGE_REQ_NONE: u16 = 0;
+const TCP_INFO_BASE_LEN: usize = 104;
+const TCP_INFO_HISTORICAL_LEN: usize = 232;
+const TCP_INFO_CURRENT_LEN: usize = 280;
 
 fn emit<T: Emitable>(value: &T) -> Vec<u8> {
     let mut bytes = Vec::new();

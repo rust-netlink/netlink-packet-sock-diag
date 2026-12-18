@@ -5,7 +5,75 @@ use std::fmt;
 use bitflags::bitflags;
 use netlink_packet_core::{NLA_F_NESTED, NLA_F_NET_BYTEORDER};
 
-use crate::constants::*;
+const AF_UNSPEC: u8 = libc::AF_UNSPEC as u8;
+const AF_UNIX: u8 = libc::AF_UNIX as u8;
+const AF_INET: u8 = libc::AF_INET as u8;
+const AF_AX25: u8 = libc::AF_AX25 as u8;
+const AF_IPX: u8 = libc::AF_IPX as u8;
+const AF_APPLETALK: u8 = libc::AF_APPLETALK as u8;
+const AF_NETROM: u8 = libc::AF_NETROM as u8;
+const AF_BRIDGE: u8 = libc::AF_BRIDGE as u8;
+const AF_ATMPVC: u8 = libc::AF_ATMPVC as u8;
+const AF_X25: u8 = libc::AF_X25 as u8;
+const AF_INET6: u8 = libc::AF_INET6 as u8;
+const AF_ROSE: u8 = libc::AF_ROSE as u8;
+const AF_DECNET: u8 = libc::AF_DECnet as u8;
+const AF_NETBEUI: u8 = libc::AF_NETBEUI as u8;
+const AF_SECURITY: u8 = libc::AF_SECURITY as u8;
+const AF_KEY: u8 = libc::AF_KEY as u8;
+const AF_NETLINK: u8 = libc::AF_NETLINK as u8;
+const AF_PACKET: u8 = libc::AF_PACKET as u8;
+const AF_ASH: u8 = libc::AF_ASH as u8;
+const AF_ECONET: u8 = libc::AF_ECONET as u8;
+const AF_ATMSVC: u8 = libc::AF_ATMSVC as u8;
+const AF_RDS: u8 = libc::AF_RDS as u8;
+const AF_SNA: u8 = libc::AF_SNA as u8;
+const AF_IRDA: u8 = libc::AF_IRDA as u8;
+const AF_PPPOX: u8 = libc::AF_PPPOX as u8;
+const AF_WANPIPE: u8 = libc::AF_WANPIPE as u8;
+const AF_LLC: u8 = libc::AF_LLC as u8;
+const AF_IB: u8 = 27;
+const AF_MPLS: u8 = 28;
+const AF_CAN: u8 = libc::AF_CAN as u8;
+const AF_TIPC: u8 = libc::AF_TIPC as u8;
+const AF_BLUETOOTH: u8 = libc::AF_BLUETOOTH as u8;
+const AF_IUCV: u8 = libc::AF_IUCV as u8;
+const AF_RXRPC: u8 = libc::AF_RXRPC as u8;
+const AF_ISDN: u8 = libc::AF_ISDN as u8;
+const AF_PHONET: u8 = libc::AF_PHONET as u8;
+const AF_IEEE802154: u8 = libc::AF_IEEE802154 as u8;
+const AF_CAIF: u8 = libc::AF_CAIF as u8;
+const AF_ALG: u8 = libc::AF_ALG as u8;
+const AF_NFC: u8 = 39;
+const AF_VSOCK: u8 = 40;
+const AF_KCM: u8 = 41;
+const AF_QIPCRTR: u8 = 42;
+const AF_SMC: u8 = 43;
+const AF_XDP: u8 = 44;
+const AF_MCTP: u8 = 45;
+
+const TCP_ESTABLISHED: u8 = 1;
+const TCP_SYN_SENT: u8 = 2;
+const TCP_SYN_RECV: u8 = 3;
+const TCP_FIN_WAIT1: u8 = 4;
+const TCP_FIN_WAIT2: u8 = 5;
+const TCP_TIME_WAIT: u8 = 6;
+const TCP_CLOSE: u8 = 7;
+const TCP_CLOSE_WAIT: u8 = 8;
+const TCP_LAST_ACK: u8 = 9;
+const TCP_LISTEN: u8 = 10;
+const TCP_CLOSING: u8 = 11;
+const TCP_NEW_SYN_RECV: u8 = 12;
+const TCP_BOUND_INACTIVE: u8 = 13;
+
+const SOCK_STREAM: u8 = libc::SOCK_STREAM as u8;
+const SOCK_DGRAM: u8 = libc::SOCK_DGRAM as u8;
+const SOCK_RAW: u8 = libc::SOCK_RAW as u8;
+const SOCK_RDM: u8 = libc::SOCK_RDM as u8;
+const SOCK_SEQPACKET: u8 = libc::SOCK_SEQPACKET as u8;
+const SOCK_DCCP: u8 = 6;
+#[allow(deprecated)]
+const SOCK_PACKET: u8 = libc::SOCK_PACKET as u8;
 
 /// The eight-byte opaque socket cookie carried by sock-diag messages.
 ///
@@ -40,7 +108,7 @@ impl SocketCookie {
 
     /// Return whether this is the kernel's no-cookie sentinel.
     pub fn is_no_cookie(&self) -> bool {
-        self.0 == NO_COOKIE
+        self.0 == Self::NO_COOKIE.0
     }
 }
 
@@ -55,9 +123,6 @@ impl From<SocketCookie> for [u8; 8] {
         cookie.into_bytes()
     }
 }
-
-/// Raw no-cookie sentinel shared by inet and Unix socket identifiers.
-pub const NO_COOKIE: [u8; 8] = [0xff; 8];
 
 /// An address family value from `<sys/socket.h>` / Linux UAPI.
 ///
@@ -478,7 +543,7 @@ impl SocketKind {
             SOCK_RAW => Self::Raw,
             SOCK_RDM => Self::Rdm,
             SOCK_SEQPACKET => Self::SeqPacket,
-            6 => Self::Dccp,
+            SOCK_DCCP => Self::Dccp,
             SOCK_PACKET => Self::Packet,
             value => Self::Other(value),
         }
@@ -492,7 +557,7 @@ impl SocketKind {
             Self::Raw => SOCK_RAW,
             Self::Rdm => SOCK_RDM,
             Self::SeqPacket => SOCK_SEQPACKET,
-            Self::Dccp => 6,
+            Self::Dccp => SOCK_DCCP,
             Self::Packet => SOCK_PACKET,
             Self::Other(value) => value,
         }
@@ -540,10 +605,7 @@ bitflags! {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AddressFamily, NlaFlags, ShutdownFlags, SocketKind, SocketState,
-    };
-    use crate::constants::*;
+    use super::*;
 
     #[test]
     fn every_byte_round_trips() {

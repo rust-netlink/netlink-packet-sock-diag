@@ -8,8 +8,14 @@ use netlink_packet_core::{
     Parseable, ParseableParametrized, NLM_F_REQUEST,
 };
 
-use crate::constants::*;
-use crate::{inet, unix, SOCK_DESTROY, SOCK_DIAG_BY_FAMILY};
+use crate::{inet, unix};
+
+const SOCK_DIAG_BY_FAMILY: u16 = 20;
+const SOCK_DESTROY: u16 = 21;
+
+const AF_INET: u8 = libc::AF_INET as u8;
+const AF_INET6: u8 = libc::AF_INET6 as u8;
+const AF_UNIX: u8 = libc::AF_UNIX as u8;
 
 /// Direction of a sock-diag netlink message.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
@@ -395,9 +401,13 @@ mod tests {
     };
 
     use super::SockDiagMessage;
-    use crate::{
-        constants::*, inet::InetRequest, unix::UnixRequest, SockDiagDestroy,
-    };
+    use crate::{inet::InetRequest, unix::UnixRequest, SockDiagDestroy};
+
+    const SOCK_DIAG_BY_FAMILY: u16 = 20;
+    const SOCK_DESTROY: u16 = 21;
+    const AF_INET: u8 = libc::AF_INET as u8;
+    const AF_PACKET: u8 = libc::AF_PACKET as u8;
+    const IPPROTO_TCP: u8 = 6;
 
     fn emit<T: Emitable>(value: &T) -> Vec<u8> {
         let mut buffer = Vec::new();

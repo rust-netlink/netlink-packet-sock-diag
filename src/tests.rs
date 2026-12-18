@@ -8,7 +8,6 @@ use netlink_packet_core::{
 };
 
 use crate::{
-    constants::*,
     inet::{
         attributes::InetDiagAttributeValue as InetAttributeValue,
         InetDiagRequestAttributeValue as InetRequestValue, InetDiagSkV6Only,
@@ -24,6 +23,9 @@ use crate::{
     AddressFamily, NlaFlags, SockDiagDirection, SockDiagMessage,
     SockDiagParseContext,
 };
+
+const SOCK_DIAG_BY_FAMILY: u16 = 20;
+const INET_DIAG_SKV6ONLY: u16 = 11;
 
 fn netlink_header(message_type: u16, flags: u16) -> NetlinkHeader {
     let mut header = NetlinkHeader::default();

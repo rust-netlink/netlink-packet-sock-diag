@@ -8,7 +8,6 @@ use netlink_packet_core::{
 };
 
 use crate::{
-    constants::*,
     inet::{
         attributes::{
             InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
@@ -20,11 +19,17 @@ use crate::{
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
         IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
         SocketIdV4, SocketIdV6, SocketState, StateFlags, TcpCongestionState,
-        TcpInfo, TcpInfoOptions, Timer, TCP_INFO_BASE_LEN,
-        TCP_INFO_CURRENT_LEN, TCP_INFO_HISTORICAL_LEN,
+        TcpInfo, TcpInfoOptions, Timer,
     },
     AddressFamily, NlaFlags,
 };
+
+const TCP_TIME_WAIT: u8 = 6;
+const INET_DIAG_INFO: u16 = 2;
+const INET_DIAG_SHUTDOWN: u16 = 8;
+const TCP_INFO_BASE_LEN: usize = 104;
+const TCP_INFO_HISTORICAL_LEN: usize = 232;
+const TCP_INFO_CURRENT_LEN: usize = 280;
 
 lazy_static! {
     static ref REQ_UDP: InetRequest = InetRequest {

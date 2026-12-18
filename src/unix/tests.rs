@@ -6,7 +6,6 @@ use netlink_packet_core::{
 };
 
 use crate::{
-    constants::*,
     unix::{
         attributes::{
             MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
@@ -17,6 +16,9 @@ use crate::{
     },
     NlaFlags, SocketCookie,
 };
+
+const AF_INET: u8 = libc::AF_INET as u8;
+const UNIX_DIAG_SHUTDOWN: u16 = 6;
 
 lazy_static! {
     static ref SOCKET_INFO: UnixRequest = UnixRequest {

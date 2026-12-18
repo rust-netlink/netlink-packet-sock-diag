@@ -10,14 +10,22 @@ use zerocopy::{
     FromBytes, FromZeros, Immutable, IntoBytes, KnownLayout, Unaligned,
 };
 
-use crate::{constants::*, types::SocketState};
+use crate::types::SocketState;
 
-/// Size of the original Linux `struct tcp_info` prefix.
-pub const TCP_INFO_BASE_LEN: usize = 104;
-/// Size of the historical layout ending at `tcpi_snd_wnd`.
-pub const TCP_INFO_HISTORICAL_LEN: usize = 232;
-/// Size of the current Linux UAPI `struct tcp_info`.
-pub const TCP_INFO_CURRENT_LEN: usize = 280;
+const TCP_CA_OPEN: u8 = 0;
+const TCP_CA_DISORDER: u8 = 1;
+const TCP_CA_CWR: u8 = 2;
+const TCP_CA_RECOVERY: u8 = 3;
+const TCP_CA_LOSS: u8 = 4;
+
+const TCPI_OPT_TIMESTAMPS: u8 = 1;
+const TCPI_OPT_SACK: u8 = 2;
+const TCPI_OPT_WSCALE: u8 = 4;
+const TCPI_OPT_ECN: u8 = 8;
+const TCPI_OPT_ECN_SEEN: u8 = 16;
+const TCPI_OPT_SYN_DATA: u8 = 32;
+const TCPI_OPT_USEC_TS: u8 = 64;
+const TCPI_OPT_TFO_CHILD: u8 = 128;
 
 /// TCP congestion-avoidance state (`tcpi_ca_state`).
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
@@ -673,13 +681,12 @@ mod tests {
 
     use super::{
         TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfoBuffer,
-        TcpInfoOptions, TcpWindowScale, TCP_INFO_CURRENT_LEN,
+        TcpInfoOptions, TcpWindowScale,
     };
 
     #[test]
     fn buffer_matches_current_uapi_size() {
-        assert_eq!(size_of::<TcpInfoBuffer>(), TCP_INFO_CURRENT_LEN);
-        assert_eq!(TCP_INFO_CURRENT_LEN, 280);
+        assert_eq!(size_of::<TcpInfoBuffer>(), 280);
     }
 
     #[test]
