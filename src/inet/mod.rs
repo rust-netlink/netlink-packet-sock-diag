@@ -33,9 +33,12 @@ pub use self::{
     },
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
     response::{InetResponse, InetResponseHeader, Timer},
-    socket_id::{SocketCookie, SocketId, SocketIdV4, SocketIdV6, NO_COOKIE},
+    socket_id::{SocketId, SocketIdV4, SocketIdV6},
 };
-pub use crate::types::{AddressFamily, NlaFlags, ShutdownFlags, SocketState};
+pub use crate::types::{
+    AddressFamily, NlaFlags, ShutdownFlags, SocketCookie, SocketState,
+    NO_COOKIE,
+};
 pub use netlink_packet_core::IpProtocol;
 
 #[cfg(all(test, not(target_endian = "big")))]

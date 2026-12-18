@@ -11,59 +11,10 @@ use netlink_packet_core::{
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::{constants::*, types::AddressFamily};
-
-/// The eight-byte opaque socket cookie carried by [`SocketId`].
-///
-/// A zero cookie is used for dump requests. Exact socket queries use the
-/// cookie returned by an earlier response, or [`NO_COOKIE`] when the kernel
-/// should match the socket without validating its cookie.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
-#[non_exhaustive]
-pub struct SocketCookie([u8; 8]);
-
-impl SocketCookie {
-    /// Cookie value used by dump requests.
-    pub const ZERO: Self = Self([0; 8]);
-
-    /// Sentinel requesting that cookie validation be skipped.
-    pub const NO_COOKIE: Self = Self([0xff; 8]);
-
-    /// Construct a cookie from its exact eight-byte wire representation.
-    pub const fn new(bytes: [u8; 8]) -> Self {
-        Self(bytes)
-    }
-
-    /// Return the exact eight-byte wire representation.
-    pub const fn as_bytes(&self) -> &[u8; 8] {
-        &self.0
-    }
-
-    /// Consume the cookie and return its exact wire bytes.
-    pub const fn into_bytes(self) -> [u8; 8] {
-        self.0
-    }
-
-    /// Return whether this is the kernel's no-cookie sentinel.
-    pub fn is_no_cookie(&self) -> bool {
-        self.0 == NO_COOKIE
-    }
-}
-
-impl From<[u8; 8]> for SocketCookie {
-    fn from(bytes: [u8; 8]) -> Self {
-        Self::new(bytes)
-    }
-}
-
-impl From<SocketCookie> for [u8; 8] {
-    fn from(cookie: SocketCookie) -> Self {
-        cookie.into_bytes()
-    }
-}
-
-/// The no-cookie sentinel stored in `inet_diag_sockid.idiag_cookie`.
-pub const NO_COOKIE: [u8; 8] = [0xff; 8];
+use crate::{
+    constants::*,
+    types::{AddressFamily, SocketCookie},
+};
 
 #[derive(
     Debug,

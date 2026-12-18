@@ -15,7 +15,7 @@ use crate::{
         ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
         UnixRequest, UnixResponse, UnixResponseHeader,
     },
-    NlaFlags,
+    NlaFlags, SocketCookie,
 };
 
 lazy_static! {
@@ -23,7 +23,7 @@ lazy_static! {
         state_flags: StateFlags::all(),
         inode: 0x1234,
         show_flags: ShowFlags::PEER,
-        cookie: [0xff; 8]
+        cookie: SocketCookie::NO_COOKIE,
     };
 }
 
@@ -44,7 +44,9 @@ lazy_static! {
             kind: SocketKind::Stream,
             state: SocketState::Listen,
             inode: 20238,
-            cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            cookie: SocketCookie::new([
+                0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ]),
         },
         attributes: vec![
             UnixDiagAttributeValue::Name(UnixDiagName::Pathname(
@@ -123,7 +125,9 @@ lazy_static! {
             kind: SocketKind::Stream,
             state: SocketState::Established,
             inode: 31927,
-            cookie: [0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
+            cookie: SocketCookie::new([
+                0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ])
         },
         attributes: vec![
             UnixDiagAttributeValue::Name(UnixDiagName::Pathname(
@@ -277,6 +281,7 @@ fn parse_uid_request_from_nlmon_capture() {
     let parsed = UnixRequest::parse(&payload).unwrap();
     assert_eq!(parsed.state_flags.bits(), 0xffff_ffff);
     assert_eq!(parsed.show_flags, ShowFlags::UID);
+    assert_eq!(parsed.cookie, SocketCookie::NO_COOKIE);
 
     let mut buf = Vec::new();
     parsed.emit(&mut buf).unwrap();
@@ -294,6 +299,10 @@ fn parse_uid_response_from_nlmon_capture() {
     ];
 
     let parsed = UnixResponse::parse(&payload).unwrap();
+    assert_eq!(
+        parsed.header.cookie,
+        SocketCookie::new([0x0d, 0x80, 0, 0, 0, 0, 0, 0])
+    );
     assert_eq!(parsed.uid(), Some(1000));
     assert_eq!(parsed.shutdown_flags(), Some(ShutdownFlags::empty()));
 
@@ -308,7 +317,9 @@ lazy_static! {
             kind: SocketKind::Stream,
             state: SocketState::Listen,
             inode: 20238,
-            cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+            cookie: SocketCookie::new([
+                0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            ]),
         },
         attributes: vec![
             UnixDiagAttributeValue::Name(UnixDiagName::Abstract(
@@ -400,20 +411,23 @@ fn unix_request_header_response_and_value_builders_work() {
         .with_state_flags(StateFlags::LISTEN)
         .with_inode(5)
         .with_show_flags(ShowFlags::NAME | ShowFlags::VFS)
-        .with_cookie([1; 8]);
+        .with_cookie(SocketCookie::new([1; 8]));
     assert_eq!(request.inode, 5);
+    assert_eq!(request.cookie, SocketCookie::new([1; 8]));
     assert!(request.show_flags.contains(ShowFlags::VFS));
 
     let header = UnixResponseHeader::new(
         SocketKind::Datagram,
         SocketState::Established,
         9,
-        [2; 8],
+        SocketCookie::new([2; 8]),
     )
     .with_state(SocketState::Listen)
-    .with_inode(10);
+    .with_inode(10)
+    .with_cookie(SocketCookie::new([3; 8]));
     assert_eq!(header.kind, SocketKind::Datagram);
     assert_eq!(header.inode, 10);
+    assert_eq!(header.cookie, SocketCookie::new([3; 8]));
 
     let attribute =
         UnixDiagAttribute::new(UnixDiagAttributeValue::Vfs(Vfs::new(11, 12)))

@@ -639,11 +639,13 @@ fn public_unix_messages_and_attributes_round_trip() {
         )
         .with_inode(123)
         .with_show_flags(ShowFlags::NAME | ShowFlags::VFS | ShowFlags::ICONS)
-        .with_cookie([0xff; 8]);
+        .with_cookie(SocketCookie::NO_COOKIE);
     assert_eq!(request.inode, 123);
-    assert_eq!(request.cookie, [0xff; 8]);
+    assert_eq!(request.cookie, SocketCookie::NO_COOKIE);
     assert_payload_round_trip(&request);
-    assert_payload_round_trip(&UnixRequest::default());
+    let default_request = UnixRequest::default();
+    assert_eq!(default_request.cookie, SocketCookie::ZERO);
+    assert_payload_round_trip(&default_request);
 
     let vfs = Vfs::new(123, 456);
     assert_eq!(Vfs::parse(&emit(&vfs)).unwrap(), vfs);
@@ -677,12 +679,13 @@ fn public_unix_messages_and_attributes_round_trip() {
         SocketKind::Stream,
         SocketState::Listen,
         123,
-        [1; 8],
+        SocketCookie::new([1; 8]),
     )
     .with_kind(SocketKind::SeqPacket)
     .with_state(SocketState::Listen)
     .with_inode(124)
-    .with_cookie([2; 8]);
+    .with_cookie(SocketCookie::new([2; 8]));
+    assert_eq!(listen_header.cookie, SocketCookie::new([2; 8]));
     let response =
         UnixResponse::new(listen_header).with_attributes(attributes.clone());
     assert_eq!(response.peer(), Some(300));
@@ -710,7 +713,7 @@ fn public_unix_messages_and_attributes_round_trip() {
         .with_kind(SocketKind::Datagram)
         .with_state(SocketState::Established)
         .with_inode(125)
-        .with_cookie([3; 8]);
+        .with_cookie(SocketCookie::new([3; 8]));
     let established =
         UnixResponse::new(established_header).with_attributes(vec![
             UnixDiagAttributeValue::ReceiveQueueLength(77, 88).into(),

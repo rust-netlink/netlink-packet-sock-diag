@@ -9,7 +9,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    types::{ShutdownFlags, SocketKind, SocketState},
+    types::{ShutdownFlags, SocketCookie, SocketKind, SocketState},
     unix::attributes::{
         MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName, Vfs,
     },
@@ -53,7 +53,7 @@ pub struct UnixResponseHeader {
     /// Socket inode number.
     pub inode: u32,
     /// Opaque kernel socket cookie.
-    pub cookie: [u8; 8],
+    pub cookie: SocketCookie,
 }
 
 impl UnixResponseHeader {
@@ -62,7 +62,7 @@ impl UnixResponseHeader {
         kind: SocketKind,
         state: SocketState,
         inode: u32,
-        cookie: [u8; 8],
+        cookie: SocketCookie,
     ) -> Self {
         Self {
             kind,
@@ -91,7 +91,7 @@ impl UnixResponseHeader {
     }
 
     /// Set the opaque socket cookie.
-    pub const fn with_cookie(mut self, cookie: [u8; 8]) -> Self {
+    pub const fn with_cookie(mut self, cookie: SocketCookie) -> Self {
         self.cookie = cookie;
         self
     }
@@ -99,7 +99,12 @@ impl UnixResponseHeader {
 
 impl Default for UnixResponseHeader {
     fn default() -> Self {
-        Self::new(SocketKind::default(), SocketState::default(), 0, [0; 8])
+        Self::new(
+            SocketKind::default(),
+            SocketState::default(),
+            0,
+            SocketCookie::ZERO,
+        )
     }
 }
 
@@ -131,7 +136,7 @@ impl Parseable<[u8]> for UnixResponseHeader {
             kind: SocketKind::from(raw.kind),
             state: SocketState::from(raw.state),
             inode: raw.inode,
-            cookie: raw.cookie,
+            cookie: SocketCookie::new(raw.cookie),
         })
     }
 }
@@ -144,7 +149,7 @@ impl From<&UnixResponseHeader> for UnixResponseBuffer {
             state: header.state.into(),
             pad: 0,
             inode: header.inode,
-            cookie: header.cookie,
+            cookie: header.cookie.into_bytes(),
         }
     }
 }
