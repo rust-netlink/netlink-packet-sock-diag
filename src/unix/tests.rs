@@ -208,6 +208,20 @@ fn parse_socket_info_preserves_unknown_flag_bits() {
 }
 
 #[test]
+fn parse_rejects_non_unix_request_family() {
+    let mut payload = SOCKET_INFO_BUF;
+    payload[0] = AF_INET;
+    assert!(UnixRequest::parse(&payload[..]).is_err());
+}
+
+#[test]
+fn parse_rejects_non_unix_response_family() {
+    let mut payload = LISTENING_BUF;
+    payload[0] = AF_INET;
+    assert!(UnixResponse::parse(&payload[..]).is_err());
+}
+
+#[test]
 fn parse_uid_request_from_nlmon_capture() {
     // nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
     // (netlink header removed).
