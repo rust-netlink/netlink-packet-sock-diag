@@ -100,7 +100,7 @@ pub struct LegacyMemInfo {
 }
 
 impl LegacyMemInfo {
-    /// Construct memory counters with every field set to zero.
+    /// Construct legacy memory counters from the receive and send queues.
     pub fn new(receive_queue: u32, send_queue: u32) -> Self {
         Self {
             receive_queue,
@@ -110,6 +110,7 @@ impl LegacyMemInfo {
         }
     }
 
+    /// Parse the four-word `struct inet_diag_meminfo` payload.
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) =
             LegacyMemInfoBuffer::ref_from_prefix(payload).map_err(|_| {
@@ -206,12 +207,12 @@ pub struct MemInfo {
     /// attribute is known as `sk_wmem_queued` in the kernel. This
     /// does does not account for data that have been passed down the
     /// network stack (i.e. to the QDisc and device driver queues),
-    /// which is reported by the `bottow_send_queue` (known as
+    /// which is reported by `bottom_send_queues` (known as
     /// `sk_wmem_alloc` in the kernel).
     ///
     /// For a TCP socket, if the congestion window is small, the
-    /// kernel will move the data fron the socket send queue to the
-    /// QDisc queues more slowly. Thus, if the process sends of lot of
+    /// kernel will move the data from the socket send queue to the
+    /// QDisc queues more slowly. Thus, if the process sends a lot of
     /// data, the socket send queue (which memory is tracked by
     /// `sk_wmem_queued`) will grow while `sk_wmem_alloc` will remain
     /// small.
@@ -229,7 +230,7 @@ pub struct MemInfo {
     /// The amount of memory already allocated for this socket but
     /// currently unused. When more memory is needed either for
     /// sending or for receiving data, it will be taken from this
-    /// pool. This attribute is known as `sk_fwd_alloc` in the kernel.
+    /// pool. This attribute is known as `sk_forward_alloc` in the kernel.
     pub cache: u32,
     /// The amount of memory allocated for storing socket options, for
     /// instance the key for TCP MD5 signature. This attribute is
@@ -256,6 +257,7 @@ impl MemInfo {
     const WORDS_WITH_BACKLOG: usize = 8;
     const WORDS_WITH_DROPS: usize = 9;
 
+    /// Parse a seven-, eight-, or nine-word `INET_DIAG_SKMEMINFO` payload.
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let expected_lengths = [
             Self::WORDS_WITHOUT_BACKLOG * size_of::<u32>(),
@@ -749,6 +751,12 @@ impl InetDiagSkBpfStorageAttribute {
             value,
         }
     }
+
+    /// Set flags on the netlink attribute type word.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
 }
 
 impl Default for InetDiagSkBpfStorageAttribute {
@@ -1026,6 +1034,8 @@ impl Default for InetDiagAttribute {
 }
 
 /// The decoded value of an inet sock-diag attribute.
+// TcpInfo is an inline decoded UAPI struct; keep the variant unboxed.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub enum InetDiagAttributeValue {

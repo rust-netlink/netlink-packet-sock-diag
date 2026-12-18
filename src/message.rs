@@ -12,19 +12,14 @@ use crate::constants::*;
 use crate::{inet, unix, SOCK_DESTROY, SOCK_DIAG_BY_FAMILY};
 
 /// Direction of a sock-diag netlink message.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
 #[non_exhaustive]
 pub enum SockDiagDirection {
     /// A request sent by user space.
     Request,
     /// A reply sent by the kernel.
+    #[default]
     Response,
-}
-
-impl Default for SockDiagDirection {
-    fn default() -> Self {
-        Self::Response
-    }
 }
 
 /// Explicit context required to disambiguate sock-diag messages.
@@ -80,29 +75,39 @@ impl Default for SockDiagParseContext {
     }
 }
 
+/// A decoded sock-diag message or an opaque family/message.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub enum SockDiagMessage {
+    /// An INET or INET6 `SOCK_DIAG_BY_FAMILY` request.
     InetRequest(inet::InetRequest),
+    /// An INET or INET6 `SOCK_DIAG_BY_FAMILY` response.
     InetResponse(Box<inet::InetResponse>),
+    /// An `AF_UNIX` `SOCK_DIAG_BY_FAMILY` request.
     UnixRequest(unix::UnixRequest),
+    /// An `AF_UNIX` `SOCK_DIAG_BY_FAMILY` response.
     UnixResponse(Box<unix::UnixResponse>),
     /// An address family or message type this crate does not decode.
     Other(DefaultMessage),
 }
 
 impl SockDiagMessage {
+    /// Return whether this is an INET or INET6 request.
     pub fn is_inet_request(&self) -> bool {
         matches!(self, SockDiagMessage::InetRequest(_))
     }
 
+    /// Return whether this is an INET or INET6 response.
     pub fn is_inet_response(&self) -> bool {
         matches!(self, SockDiagMessage::InetResponse(_))
     }
+
+    /// Return whether this is an `AF_UNIX` request.
     pub fn is_unix_request(&self) -> bool {
         matches!(self, SockDiagMessage::UnixRequest(_))
     }
 
+    /// Return whether this is an `AF_UNIX` response.
     pub fn is_unix_response(&self) -> bool {
         matches!(self, SockDiagMessage::UnixResponse(_))
     }
@@ -152,6 +157,7 @@ impl SockDiagMessage {
         )
     }
 
+    /// Return the netlink message type used to emit this message.
     pub fn message_type(&self) -> u16 {
         match self {
             SockDiagMessage::Other(message) => message.message_type(),
@@ -390,10 +396,7 @@ mod tests {
 
     use super::SockDiagMessage;
     use crate::{
-        constants::*,
-        inet::{InetRequest, InetResponse},
-        unix::UnixRequest,
-        SockDiagDestroy,
+        constants::*, inet::InetRequest, unix::UnixRequest, SockDiagDestroy,
     };
 
     fn emit<T: Emitable>(value: &T) -> Vec<u8> {
@@ -476,7 +479,7 @@ mod tests {
     #[test]
     fn destroy_rejects_responses_unix_and_arbitrary_message_types() {
         for message in [
-            SockDiagMessage::InetResponse(Box::new(InetResponse::default())),
+            SockDiagMessage::InetResponse(Box::default()),
             SockDiagMessage::UnixRequest(UnixRequest::default()),
             SockDiagMessage::Other(DefaultMessage::new(0xffff, Vec::new())),
         ] {

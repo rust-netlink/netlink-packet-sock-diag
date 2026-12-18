@@ -3,6 +3,7 @@
 mod request;
 mod response;
 
+/// Unix-domain sock-diag response attributes.
 pub mod attributes;
 
 pub use self::{

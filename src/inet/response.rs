@@ -28,19 +28,43 @@ use netlink_packet_core::{append_bytes, EncodeError};
 #[non_exhaustive]
 pub enum Timer {
     /// A retransmit timer.
-    Retransmit { expires: Duration, retransmits: u8 },
+    Retransmit {
+        /// Time until the timer expires.
+        expires: Duration,
+        /// Retransmissions already attempted.
+        retransmits: u8,
+    },
     /// A keep-alive timer.
-    KeepAlive { expires: Duration, probes: u8 },
+    KeepAlive {
+        /// Time until the timer expires.
+        expires: Duration,
+        /// Keep-alive probes already sent.
+        probes: u8,
+    },
     /// A `TIME_WAIT` timer.
-    TimeWait { expires: Duration },
+    TimeWait {
+        /// Time until the timer expires.
+        expires: Duration,
+    },
     /// A zero window probe timer.
-    Probe { expires: Duration, probes: u8 },
+    Probe {
+        /// Time until the timer expires.
+        expires: Duration,
+        /// Zero-window probes already sent.
+        probes: u8,
+    },
     /// A delayed acknowledgement timer.
-    DelayAck { expires: Duration },
+    DelayAck {
+        /// Time until the timer expires.
+        expires: Duration,
+    },
     /// A timer value not yet known to this crate.
     Other {
+        /// Raw `idiag_timer` value.
         code: u8,
+        /// Time until the timer expires.
         expires: Duration,
+        /// Raw `idiag_retrans` value.
         retransmits: u8,
     },
 }
@@ -112,7 +136,7 @@ pub struct InetResponseHeader {
 }
 
 impl InetResponseHeader {
-    /// Construct a header for an IPv4 socket with zeroed counters.
+    /// Construct a header for `socket_id` with zeroed counters.
     pub fn new(socket_id: SocketId) -> Self {
         Self {
             state: SocketState::default(),
@@ -305,10 +329,13 @@ impl Emitable for InetResponseHeader {
     }
 }
 
+/// A decoded INET or INET6 sock-diag response.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub struct InetResponse {
+    /// Fixed response header.
     pub header: InetResponseHeader,
+    /// Attributes decoded according to the response attribute type space.
     pub attributes: Vec<InetDiagAttribute>,
 }
 

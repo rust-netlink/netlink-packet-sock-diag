@@ -91,7 +91,7 @@ pub(crate) struct InetRequestBuffer {
 
 const INET_REQUEST_HEADER_LEN: usize = size_of::<InetRequestBuffer>();
 
-/// A request for Ipv4 and Ipv6 sockets
+/// A request for IPv4 and IPv6 sockets.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub struct InetRequest {
@@ -121,7 +121,7 @@ pub struct InetRequest {
 }
 
 impl InetRequest {
-    /// Construct an IPv4 TCP dump request for `socket_id`.
+    /// Construct a TCP dump request for `socket_id`.
     pub fn new(socket_id: SocketId) -> Self {
         Self {
             protocol: IpProtocol::Tcp,
@@ -244,13 +244,22 @@ bitflags! {
     /// information to report.
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
     pub struct ExtensionFlags: u8 {
+        /// Request `INET_DIAG_MEMINFO`.
         const MEMINFO = 1 << (INET_DIAG_MEMINFO - 1);
+        /// Request `INET_DIAG_INFO` (`tcp_info`).
         const INFO = 1 << (INET_DIAG_INFO - 1);
+        /// Request `INET_DIAG_VEGASINFO`, `INET_DIAG_DCTCPINFO`, or
+        /// `INET_DIAG_BBRINFO`.
         const VEGASINFO = 1 << (INET_DIAG_VEGASINFO - 1);
+        /// Request `INET_DIAG_CONG`.
         const CONG = 1 << (INET_DIAG_CONG - 1);
+        /// Request `INET_DIAG_TOS`.
         const TOS = 1 << (INET_DIAG_TOS - 1);
+        /// Request `INET_DIAG_TCLASS` or `INET_DIAG_CLASS_ID`.
         const TCLASS = 1 << (INET_DIAG_TCLASS - 1);
+        /// Request `INET_DIAG_SKMEMINFO`.
         const SKMEMINFO = 1 << (INET_DIAG_SKMEMINFO - 1);
+        /// Request `INET_DIAG_SHUTDOWN`.
         const SHUTDOWN = 1 << (INET_DIAG_SHUTDOWN - 1);
     }
 }

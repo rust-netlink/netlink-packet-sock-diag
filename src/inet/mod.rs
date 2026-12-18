@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 mod request;
+/// INET and INET6 sock-diag request attributes.
 pub mod request_attributes;
 mod response;
 mod socket_id;
+/// Decoded Linux `struct tcp_info` payloads.
 pub mod tcp_info;
 
+/// INET and INET6 sock-diag response attributes.
 pub mod attributes;
 
 pub use self::request_attributes::{
