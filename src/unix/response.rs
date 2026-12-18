@@ -186,9 +186,9 @@ impl UnixResponse {
 
     pub fn send_queue_size(&self) -> Option<u32> {
         if self.header.state == TCP_LISTEN {
-            self.receive_queue_length().map(|(n, _)| n)
-        } else {
             None
+        } else {
+            self.receive_queue_length().map(|(_, n)| n)
         }
     }
 
