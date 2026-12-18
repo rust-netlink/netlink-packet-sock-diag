@@ -107,9 +107,9 @@ impl Parseable<[u8]> for UnixRequest {
             })?;
 
         Ok(Self {
-            state_flags: StateFlags::from_bits_truncate(raw.state_flags),
+            state_flags: StateFlags::from_bits_retain(raw.state_flags),
             inode: raw.inode,
-            show_flags: ShowFlags::from_bits_truncate(raw.show_flags),
+            show_flags: ShowFlags::from_bits_retain(raw.show_flags),
             cookie: raw.cookie,
         })
     }

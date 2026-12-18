@@ -141,8 +141,8 @@ impl Parseable<[u8]> for InetRequest {
         Ok(Self {
             family: raw.family,
             protocol: raw.protocol,
-            extensions: ExtensionFlags::from_bits_truncate(raw.extensions),
-            states: StateFlags::from_bits_truncate(raw.states),
+            extensions: ExtensionFlags::from_bits_retain(raw.extensions),
+            states: StateFlags::from_bits_retain(raw.states),
             socket_id,
         })
     }
