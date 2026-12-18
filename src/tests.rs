@@ -324,7 +324,7 @@ fn unix_pathname_response_from_nlmon_capture_round_trips() {
             kind: SocketKind::Stream,
             state: SocketState::Listen,
             inode: 0x0003_1945,
-            cookie: [0x0c, 0xb0, 0, 0, 0, 0, 0, 0],
+            cookie: SocketCookie::new([0x0c, 0xb0, 0, 0, 0, 0, 0, 0]),
         }
     );
     match response.name() {
@@ -405,7 +405,7 @@ fn unix_vfs_icons_and_meminfo_from_nlmon_capture_round_trip() {
             kind: SocketKind::Stream,
             state: SocketState::Listen,
             inode: 0x0003_e0dc,
-            cookie: [0x1b, 0xd0, 0, 0, 0, 0, 0, 0],
+            cookie: SocketCookie::new([0x1b, 0xd0, 0, 0, 0, 0, 0, 0]),
         }
     );
     match response.name() {

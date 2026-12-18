@@ -80,6 +80,9 @@ pub use self::{
         SockDiagDestroy, SockDiagDirection, SockDiagMessage,
         SockDiagParseContext,
     },
-    types::{AddressFamily, NlaFlags, ShutdownFlags, SocketKind, SocketState},
+    types::{
+        AddressFamily, NlaFlags, ShutdownFlags, SocketCookie, SocketKind,
+        SocketState, NO_COOKIE,
+    },
 };
 pub use netlink_packet_core::IpProtocol;

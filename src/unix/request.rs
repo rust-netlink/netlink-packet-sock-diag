@@ -6,7 +6,7 @@ use bitflags::bitflags;
 use netlink_packet_core::{DecodeError, EmitWriter, Emitable, Parseable};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::constants::*;
+use crate::{constants::*, types::SocketCookie};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(
@@ -71,7 +71,7 @@ pub struct UnixRequest {
     pub show_flags: ShowFlags,
     /// This is an opaque identifiers that could be used to specify an
     /// individual socket.
-    pub cookie: [u8; 8],
+    pub cookie: SocketCookie,
 }
 
 impl UnixRequest {
@@ -81,7 +81,7 @@ impl UnixRequest {
             state_flags: StateFlags::empty(),
             inode: 0,
             show_flags: ShowFlags::empty(),
-            cookie: [0; 8],
+            cookie: SocketCookie::ZERO,
         }
     }
 
@@ -104,7 +104,7 @@ impl UnixRequest {
     }
 
     /// Set the opaque socket cookie.
-    pub const fn with_cookie(mut self, cookie: [u8; 8]) -> Self {
+    pub const fn with_cookie(mut self, cookie: SocketCookie) -> Self {
         self.cookie = cookie;
         self
     }
@@ -185,7 +185,7 @@ impl Parseable<[u8]> for UnixRequest {
             state_flags: StateFlags::from_bits_retain(raw.state_flags),
             inode: raw.inode,
             show_flags: ShowFlags::from_bits_retain(raw.show_flags),
-            cookie: raw.cookie,
+            cookie: SocketCookie::new(raw.cookie),
         })
     }
 }
@@ -199,7 +199,7 @@ impl From<&UnixRequest> for UnixRequestBuffer {
             state_flags: value.state_flags.bits(),
             inode: value.inode,
             show_flags: value.show_flags.bits(),
-            cookie: value.cookie,
+            cookie: value.cookie.into_bytes(),
         }
     }
 }
