@@ -43,7 +43,10 @@ pub use self::{
         UNIX_DIAG_ICONS, UNIX_DIAG_MEMINFO, UNIX_DIAG_NAME, UNIX_DIAG_PEER,
         UNIX_DIAG_RQLEN, UNIX_DIAG_SHUTDOWN, UNIX_DIAG_UID, UNIX_DIAG_VFS,
     },
-    message::{SockDiagDestroy, SockDiagMessage},
+    message::{
+        SockDiagDestroy, SockDiagDirection, SockDiagMessage,
+        SockDiagParseContext,
+    },
     types::{AddressFamily, NlaFlags, ShutdownFlags, SocketKind, SocketState},
 };
 pub use netlink_packet_core::IpProtocol;

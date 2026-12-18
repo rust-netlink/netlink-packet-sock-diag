@@ -3,8 +3,8 @@
 use std::{ffi::OsStr, time::Duration};
 
 use netlink_packet_core::{
-    Emitable, NetlinkDeserializable, NetlinkHeader, NLM_F_DUMP,
-    NLM_F_MULTIPART, NLM_F_REQUEST,
+    Emitable, NetlinkDeserializable, NetlinkHeader, ParseableParametrized,
+    NLM_F_DUMP, NLM_F_MULTIPART, NLM_F_REQUEST,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ use crate::{
         },
         ShutdownFlags, SocketKind, UnixResponseHeader,
     },
-    AddressFamily, SockDiagMessage,
+    AddressFamily, SockDiagDirection, SockDiagMessage, SockDiagParseContext,
 };
 
 fn netlink_header(message_type: u16, flags: u16) -> NetlinkHeader {
@@ -63,6 +63,27 @@ fn inet_request_from_nlmon_capture_round_trips() {
     assert_eq!(request.family(), AddressFamily::Inet);
     assert_eq!(request.protocol, crate::IpProtocol::Tcp);
     assert_eq!(request.states.bits(), 0x3fff);
+}
+
+#[test]
+fn direction_aware_context_disambiguates_nlmon_request() {
+    let request_context = SockDiagParseContext::request(SOCK_DIAG_BY_FAMILY);
+    let parsed =
+        SockDiagMessage::parse_with_param(INET_REQUEST, request_context)
+            .unwrap();
+    assert!(parsed.is_inet_request());
+
+    let response_context = SockDiagParseContext::default();
+    assert!(
+        SockDiagMessage::parse_with_param(INET_REQUEST, response_context)
+            .is_err()
+    );
+
+    let header =
+        netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+    let from_header = SockDiagParseContext::from_header(&header);
+    assert_eq!(from_header.direction, SockDiagDirection::Request);
+    assert_eq!(from_header.message_type, SOCK_DIAG_BY_FAMILY);
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply to `ss -tanp` for a
