@@ -212,6 +212,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return the `UNIX_DIAG_VFS` inode and device pair.
     pub fn vfs(&self) -> Option<&Vfs> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Vfs(vfs) = &attribute.value {
@@ -222,6 +223,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return the decoded `UNIX_DIAG_MEMINFO` counters.
     pub fn mem_info(&self) -> Option<MemInfo> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::MemInfo(mem_info) = &attribute.value
@@ -233,6 +235,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return the `sk_shutdown` bitmask.
     pub fn shutdown_flags(&self) -> Option<ShutdownFlags> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Shutdown(flags) = &attribute.value {
@@ -265,6 +268,8 @@ impl UnixResponse {
         })
     }
 
+    /// For a listening socket, return the first `UNIX_DIAG_RQLEN` word:
+    /// the number of pending connections.
     pub fn number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(n, _)| n)
@@ -273,6 +278,8 @@ impl UnixResponse {
         }
     }
 
+    /// For a listening socket, return the second `UNIX_DIAG_RQLEN` word:
+    /// the `listen(2)` backlog limit.
     pub fn max_number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(_, n)| n)
@@ -281,6 +288,8 @@ impl UnixResponse {
         }
     }
 
+    /// For a non-listening socket, return the first `UNIX_DIAG_RQLEN` word:
+    /// queued bytes reported by the kernel's Unix receive queue.
     pub fn receive_queue_size(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             None
@@ -289,6 +298,8 @@ impl UnixResponse {
         }
     }
 
+    /// For a non-listening socket, return the second `UNIX_DIAG_RQLEN` word:
+    /// memory accounted to outgoing data from this socket.
     pub fn send_queue_size(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
             None
@@ -297,17 +308,18 @@ impl UnixResponse {
         }
     }
 
+    /// Return `sk_sndbuf - 32`, matching the kernel's datagram payload check
+    /// in `unix_dgram_sendmsg`.
     pub fn max_datagram_size(&self) -> Option<u32> {
         const UNIX_DATAGRAM_OVERHEAD: u32 = 32;
         self.mem_info().map(|mem_info| {
-            mem_info
-                .max_datagram_size
-                .saturating_sub(UNIX_DATAGRAM_OVERHEAD)
+            mem_info.sk_sndbuf.saturating_sub(UNIX_DATAGRAM_OVERHEAD)
         })
     }
 
+    /// Return the `sk_wmem_queued` memory counter for outgoing data.
     pub fn memory_used_for_outgoing_data(&self) -> Option<u32> {
-        self.mem_info().map(|mem_info| mem_info.alloc)
+        self.mem_info().map(|mem_info| mem_info.sk_wmem_queued)
     }
 }
 

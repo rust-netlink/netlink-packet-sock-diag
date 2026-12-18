@@ -18,7 +18,7 @@ use crate::{
     },
     unix::{
         attributes::{
-            UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName,
+            UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName, Vfs,
         },
         ShutdownFlags, SocketKind, UnixResponseHeader,
     },
@@ -373,4 +373,63 @@ fn unix_abstract_response_from_nlmon_capture_round_trips() {
     }
     assert_eq!(response.number_of_pending_connections(), Some(0));
     assert_eq!(response.max_number_of_pending_connections(), Some(4));
+}
+
+// nlmon capture on Linux 7.3.9 of a controlled Unix listener at
+// `/tmp/rust-netlink-sock-diag-vfs.sock` with one unaccepted connection
+// (netlink header removed).
+const UNIX_VFS_RESPONSE: &[u8] = &[
+    0x01, 0x01, 0x0a, 0x00, 0xdc, 0xe0, 0x03, 0x00, 0x1b, 0xd0, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x29, 0x00, 0x00, 0x00, 0x2f, 0x74, 0x6d, 0x70,
+    0x2f, 0x72, 0x75, 0x73, 0x74, 0x2d, 0x6e, 0x65, 0x74, 0x6c, 0x69, 0x6e,
+    0x6b, 0x2d, 0x73, 0x6f, 0x63, 0x6b, 0x2d, 0x64, 0x69, 0x61, 0x67, 0x2d,
+    0x76, 0x66, 0x73, 0x2e, 0x73, 0x6f, 0x63, 0x6b, 0x00, 0x00, 0x00, 0x00,
+    0x0c, 0x00, 0x01, 0x00, 0x23, 0x44, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x03, 0x00, 0xdd, 0xe0, 0x03, 0x00, 0x0c, 0x00, 0x04, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x28, 0x00, 0x05, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x40, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x05, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn unix_vfs_icons_and_meminfo_from_nlmon_capture_round_trip() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(UNIX_VFS_RESPONSE, &header);
+    let SockDiagMessage::UnixResponse(response) = message else {
+        panic!("expected a Unix response");
+    };
+    assert_eq!(
+        response.header,
+        UnixResponseHeader {
+            kind: SocketKind::Stream,
+            state: SocketState::Listen,
+            inode: 0x0003_e0dc,
+            cookie: [0x1b, 0xd0, 0, 0, 0, 0, 0, 0],
+        }
+    );
+    match response.name() {
+        Some(UnixDiagName::Pathname(path)) => {
+            assert_eq!(path, OsStr::new("/tmp/rust-netlink-sock-diag-vfs.sock"))
+        }
+        _ => panic!("expected a filesystem socket name"),
+    }
+    assert_eq!(response.vfs(), Some(&Vfs::new(0x4423, 35)));
+    assert_eq!(response.pending_connections(), Some(&[0x0003_e0dd][..]));
+    assert_eq!(response.number_of_pending_connections(), Some(1));
+    assert_eq!(response.max_number_of_pending_connections(), Some(4));
+
+    let mem = response.mem_info().unwrap();
+    assert_eq!(mem.sk_rmem_alloc, 0);
+    assert_eq!(mem.sk_rcvbuf, 212_992);
+    assert_eq!(mem.sk_wmem_alloc, 0);
+    assert_eq!(mem.sk_sndbuf, 212_992);
+    assert_eq!(mem.sk_forward_alloc, 0);
+    assert_eq!(mem.sk_wmem_queued, 0);
+    assert_eq!(mem.sk_optmem, 0);
+    assert_eq!(mem.backlog_queue_length, Some(0));
+    assert_eq!(mem.drops, Some(0));
+    assert_eq!(response.max_datagram_size(), Some(212_960));
+    assert_eq!(response.shutdown_flags(), Some(ShutdownFlags::empty()));
 }

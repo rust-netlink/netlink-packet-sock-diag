@@ -209,12 +209,8 @@ fn vfs_fields_are_accessible() {
 #[test]
 fn max_datagram_size_excludes_unix_datagram_overhead() {
     let mut response = (*ESTABLISHED).clone();
-    response.attributes = vec![UnixDiagAttributeValue::MemInfo(MemInfo {
-        so_rcvbuf: 0,
-        max_datagram_size: 4096,
-        alloc: 0,
-    })
-    .into()];
+    response.attributes =
+        vec![UnixDiagAttributeValue::MemInfo(MemInfo::new(0, 4096, 0)).into()];
 
     assert_eq!(response.max_datagram_size(), Some(4064));
 }
@@ -429,4 +425,22 @@ fn unix_request_header_response_and_value_builders_work() {
         .push_attribute(UnixDiagAttribute::default());
     assert_eq!(response.attributes.len(), 2);
     assert_eq!(response.vfs(), Some(&Vfs::new(11, 12)));
+}
+
+#[test]
+fn unix_meminfo_round_trips_optional_words() {
+    let mem = MemInfo::new(1024, 4096, 128)
+        .with_backlog_queue_length(2)
+        .with_drops(3);
+    let mut raw = Vec::new();
+    mem.emit(&mut raw).unwrap();
+    assert_eq!(raw.len(), 36);
+    assert_eq!(MemInfo::parse(&raw).unwrap(), mem);
+
+    let invalid = MemInfo::new(0, 4096, 0).with_drops(3);
+    raw.clear();
+    assert!(invalid.emit(&mut raw).is_err());
+    for len in [0, 24, 30, 40] {
+        assert!(MemInfo::parse(&vec![0; len]).is_err());
+    }
 }
