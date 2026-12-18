@@ -2,6 +2,7 @@
 
 use std::mem::size_of;
 
+use bitflags::bitflags;
 use netlink_packet_core::{
     DecodeError, EmitWriter, Emitable, ErrorContext, Parseable,
     ParseableParametrized,
@@ -10,7 +11,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    inet::{SocketId, SocketIdBuffer},
+    inet::{socket_id::SocketIdBuffer, SocketId},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -26,7 +27,7 @@ use netlink_packet_core::{append_bytes, EncodeError};
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct InetRequestBuffer {
+pub(crate) struct InetRequestBuffer {
     family: u8,
     protocol: u8,
     extensions: u8,

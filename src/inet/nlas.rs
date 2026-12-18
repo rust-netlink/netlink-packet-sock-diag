@@ -23,7 +23,7 @@ use netlink_packet_core::{append_bytes, EncodeError};
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct LegacyMemInfoBuffer {
+pub(crate) struct LegacyMemInfoBuffer {
     receive_queue: u32,
     bottom_send_queue: u32,
     cache: u32,
@@ -96,7 +96,7 @@ impl Emitable for LegacyMemInfo {
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct MemInfoBuffer {
+pub(crate) struct MemInfoBuffer {
     receive_queue: u32,
     receive_queue_max: u32,
     bottom_send_queues: u32,
@@ -405,7 +405,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct TcpInfoBuffer {
+pub(crate) struct TcpInfoBuffer {
     // State of the TCP connection. This should be set to one of the
     // `TCP_*` constants: `TCP_ESTABLISHED`, `TCP_SYN_SENT`, etc. This
     // attribute is known as `tcpi_state` in the kernel.
