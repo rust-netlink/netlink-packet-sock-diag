@@ -79,7 +79,10 @@ lazy_static! {
         header: InetResponseHeader {
             family: AF_INET,
             state: TCP_ESTABLISHED,
-            timer: Some(Timer::KeepAlive(Duration::from_millis(0x0000_6080))),
+            timer: Some(Timer::KeepAlive {
+                expires: Duration::from_millis(0x0000_6080),
+                probes: 0,
+            }),
             recv_queue: 0,
             send_queue: 0,
             uid: 1000,
@@ -142,4 +145,57 @@ fn emit_tcp_resp() {
     let mut buf = Vec::new();
     RESP_TCP.emit(&mut buf).unwrap();
     assert_eq!(&buf[..], &RESP_TCP_BUF[..]);
+}
+
+#[test]
+fn parse_timewait_timer_preserves_expiration() {
+    let mut payload = RESP_TCP_BUF;
+    payload[1] = TCP_TIME_WAIT;
+    payload[2] = 3;
+    payload[52..56].copy_from_slice(&0x0000_c010_u32.to_ne_bytes());
+
+    let parsed = InetResponse::parse(&payload[..]).unwrap();
+    assert_eq!(
+        parsed.header.timer,
+        Some(Timer::TimeWait {
+            expires: Duration::from_millis(0x0000_c010),
+        })
+    );
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
+#[test]
+fn parse_unknown_timer_round_trips_unchanged() {
+    let mut payload = RESP_TCP_BUF;
+    payload[2] = 0x7f;
+    payload[3] = 0x09;
+
+    let parsed = InetResponse::parse(&payload[..]).unwrap();
+    assert_eq!(
+        parsed.header.timer,
+        Some(Timer::Other {
+            code: 0x7f,
+            expires: Duration::from_millis(0x0000_6080),
+            retransmits: 0x09,
+        })
+    );
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
+#[test]
+fn emit_rejects_timer_duration_overflow() {
+    let mut response = (*RESP_TCP).clone();
+    response.header.timer = Some(Timer::KeepAlive {
+        expires: Duration::from_millis(u32::MAX as u64 + 1),
+        probes: 0,
+    });
+
+    let mut buf = Vec::new();
+    assert!(response.emit(&mut buf).is_err());
 }
