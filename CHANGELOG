@@ -1,4 +1,41 @@
 # Changelog
+## [Unreleased]
+### Breaking changes
+ - Require direction-aware parsing for sock-diag payloads and honor
+   `NLM_F_REQUEST` when deserializing complete netlink messages.
+ - Replace raw UAPI constant re-exports with private consumer-local values,
+   and expose wire-value types only through family roots.
+ - Model socket families, states, kinds, cookies, flags, requests, and
+   `SOCK_DESTROY` messages with lossless named Rust types.
+ - Decode complete current `TcpInfo` payloads, legacy memory prefixes,
+   nested BPF storage data, and typed TLS and MPTCP ULP payloads.
+ - Store opaque `SockDiagDestroy` payloads as bytes instead of allowing a
+   mismatched `DefaultMessage` type.
+ - Replace raw `INET_DIAG_SKV6ONLY`, Unix RQLEN, and socket-option values
+   with named types that preserve unknown wire values.
+ - Update to `netlink-packet-core` 1.0 and require Rust 1.77.
+
+### New features
+ - Add typed decoding for Vegas, DCTCP, BBR, SCTP address lists,
+   `INET_DIAG_PAD`, and TCP MD5 signature response attributes.
+ - Add semantic builders for packed `TcpDeliveryRateFlags` and
+   `TcpEcnOptions`, plus `SocketId::interface_id()`.
+ - Expose parsed request/response headers, attributes, timers, memory
+   counters, socket identifiers, and Unix diagnostics through documented
+   constructors, accessors, and family-root re-exports.
+ - Add external public-API round-trip coverage and `nlmon` captures for
+   current Linux sock-diag request and response formats.
+
+### Bug fixes
+ - Correct `TcpInfo` packed bitfield layouts and `INET_DIAG_SOCKOPT`
+   bitfields on both little- and big-endian targets.
+ - Preserve unknown trailing request, template, attribute, and `TcpInfo`
+   bytes during parse and emission round trips.
+ - Return the correct Unix RQLEN send-queue word and update Unix datagram
+   size calculations for protocol overhead.
+ - Validate Unix address families, reserved header fields, malformed names,
+   and incomplete memory or scalar attribute layouts.
+
 ## [0.5.0] - 2026-08-24
 ### Breaking changes
  - API break: replace buffer! macro with zerocopy. (370e0f9)
