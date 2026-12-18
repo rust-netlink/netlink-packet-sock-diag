@@ -174,9 +174,55 @@ pub struct TcpDeliveryRateFlags {
 }
 
 impl TcpDeliveryRateFlags {
+    /// Construct from semantic field values.
+    ///
+    /// Returns `None` when `fastopen_client_fail` does not fit in its
+    /// two-bit wire field.
+    pub fn new(app_limited: bool, fastopen_client_fail: u8) -> Option<Self> {
+        Self::default()
+            .with_app_limited(app_limited)
+            .with_fastopen_client_fail(fastopen_client_fail)
+    }
+
     /// Construct from the exact wire byte.
     pub const fn from_wire(raw: u8) -> Self {
         Self { raw }
+    }
+
+    /// Replace the application-limited flag while retaining every other bit.
+    pub fn with_app_limited(self, app_limited: bool) -> Self {
+        let mask = if cfg!(target_endian = "big") {
+            0x80
+        } else {
+            0x01
+        };
+        let raw = if app_limited {
+            self.raw | mask
+        } else {
+            self.raw & !mask
+        };
+        Self { raw }
+    }
+
+    /// Replace the Fast Open client failure reason while retaining every
+    /// other bit.
+    ///
+    /// Returns `None` when the value does not fit in its two-bit wire
+    /// field.
+    pub fn with_fastopen_client_fail(
+        self,
+        fastopen_client_fail: u8,
+    ) -> Option<Self> {
+        if fastopen_client_fail > 0x03 {
+            return None;
+        }
+        let (mask, shift) = if cfg!(target_endian = "big") {
+            (0x60, 5)
+        } else {
+            (0x06, 1)
+        };
+        let raw = (self.raw & !mask) | ((fastopen_client_fail << shift) & mask);
+        Some(Self { raw })
     }
 
     /// Return the exact wire byte.
@@ -223,9 +269,96 @@ pub struct TcpEcnOptions {
 }
 
 impl TcpEcnOptions {
+    /// Construct from semantic field values.
+    ///
+    /// Returns `None` when any value does not fit in its wire field.
+    pub fn new(
+        ecn_mode: u8,
+        accecn_opt_seen: u8,
+        accecn_fail_mode: u8,
+        options2: u32,
+    ) -> Option<Self> {
+        Self::default()
+            .with_ecn_mode(ecn_mode)?
+            .with_accecn_opt_seen(accecn_opt_seen)?
+            .with_accecn_fail_mode(accecn_fail_mode)?
+            .with_options2(options2)
+    }
+
     /// Construct from the exact wire word.
     pub const fn from_wire(raw: u32) -> Self {
         Self { raw }
+    }
+
+    /// Replace the ECN mode while retaining every other bit.
+    ///
+    /// Returns `None` when the value does not fit in its two-bit wire
+    /// field.
+    pub fn with_ecn_mode(self, ecn_mode: u8) -> Option<Self> {
+        if ecn_mode > 0x03 {
+            return None;
+        }
+        let (mask, shift) = if cfg!(target_endian = "big") {
+            (0xc000_0000, 30)
+        } else {
+            (0x0000_0003, 0)
+        };
+        let raw = (self.raw & !mask) | ((u32::from(ecn_mode) << shift) & mask);
+        Some(Self { raw })
+    }
+
+    /// Replace the Accurate ECN option-seen state while retaining every
+    /// other bit.
+    ///
+    /// Returns `None` when the value does not fit in its two-bit wire
+    /// field.
+    pub fn with_accecn_opt_seen(self, accecn_opt_seen: u8) -> Option<Self> {
+        if accecn_opt_seen > 0x03 {
+            return None;
+        }
+        let (mask, shift) = if cfg!(target_endian = "big") {
+            (0x3000_0000, 28)
+        } else {
+            (0x0000_000c, 2)
+        };
+        let raw =
+            (self.raw & !mask) | ((u32::from(accecn_opt_seen) << shift) & mask);
+        Some(Self { raw })
+    }
+
+    /// Replace the Accurate ECN failure mode while retaining every other
+    /// bit.
+    ///
+    /// Returns `None` when the value does not fit in its four-bit wire
+    /// field.
+    pub fn with_accecn_fail_mode(self, accecn_fail_mode: u8) -> Option<Self> {
+        if accecn_fail_mode > 0x0f {
+            return None;
+        }
+        let (mask, shift) = if cfg!(target_endian = "big") {
+            (0x0f00_0000, 24)
+        } else {
+            (0x0000_00f0, 4)
+        };
+        let raw = (self.raw & !mask)
+            | ((u32::from(accecn_fail_mode) << shift) & mask);
+        Some(Self { raw })
+    }
+
+    /// Replace the remaining 24 option bits while retaining every other bit.
+    ///
+    /// Returns `None` when the value does not fit in 24 bits.
+    pub fn with_options2(self, options2: u32) -> Option<Self> {
+        if options2 > 0x00ff_ffff {
+            return None;
+        }
+        let (mask, shift) = if cfg!(target_endian = "big") {
+            (0x00ff_ffff, 0)
+        } else {
+            (0xffff_ff00, 8)
+        };
+        let raw = (self.raw & !mask) | ((options2 << shift) & mask);
+        Some(Self { raw })
     }
 
     /// Return the exact wire word.
@@ -737,5 +870,66 @@ mod tests {
             TcpCongestionState::from(0xfe),
             TcpCongestionState::Other(0xfe)
         );
+    }
+
+    #[test]
+    fn semantic_packed_field_builders_preserve_other_bits() {
+        let delivery_rate = TcpDeliveryRateFlags::new(true, 2).unwrap();
+        assert!(delivery_rate.app_limited());
+        assert_eq!(delivery_rate.fastopen_client_fail(), 2);
+        assert_eq!(delivery_rate.reserved_bits(), 0);
+        assert_eq!(
+            delivery_rate.as_wire(),
+            if cfg!(target_endian = "big") {
+                0xc0
+            } else {
+                0x05
+            }
+        );
+
+        let with_reserved = TcpDeliveryRateFlags::from_wire(0xff);
+        let updated = with_reserved
+            .with_app_limited(false)
+            .with_fastopen_client_fail(1)
+            .unwrap();
+        assert!(!updated.app_limited());
+        assert_eq!(updated.fastopen_client_fail(), 1);
+        assert_eq!(updated.reserved_bits(), with_reserved.reserved_bits());
+        assert!(TcpDeliveryRateFlags::new(true, 4).is_none());
+        assert!(with_reserved.with_fastopen_client_fail(4).is_none());
+
+        let ecn = TcpEcnOptions::new(3, 2, 7, 0x0012_3456).unwrap();
+        assert_eq!(ecn.ecn_mode(), 3);
+        assert_eq!(ecn.accecn_opt_seen(), 2);
+        assert_eq!(ecn.accecn_fail_mode(), 7);
+        assert_eq!(ecn.options2(), 0x0012_3456);
+        assert_eq!(
+            ecn.as_wire(),
+            if cfg!(target_endian = "big") {
+                0xe712_3456
+            } else {
+                0x1234_567b
+            }
+        );
+
+        let updated = ecn
+            .with_ecn_mode(0)
+            .unwrap()
+            .with_accecn_opt_seen(1)
+            .unwrap()
+            .with_accecn_fail_mode(4)
+            .unwrap()
+            .with_options2(0x00ab_cdef)
+            .unwrap();
+        assert_eq!(updated.ecn_mode(), 0);
+        assert_eq!(updated.accecn_opt_seen(), 1);
+        assert_eq!(updated.accecn_fail_mode(), 4);
+        assert_eq!(updated.options2(), 0x00ab_cdef);
+
+        assert!(ecn.with_ecn_mode(4).is_none());
+        assert!(ecn.with_accecn_opt_seen(4).is_none());
+        assert!(ecn.with_accecn_fail_mode(16).is_none());
+        assert!(ecn.with_options2(0x0100_0000).is_none());
+        assert!(TcpEcnOptions::new(3, 2, 7, 0x0100_0000).is_none());
     }
 }
