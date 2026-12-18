@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{convert::TryFrom, ffi::CStr, mem::size_of};
+use std::{
+    convert::TryFrom,
+    ffi::CStr,
+    mem::size_of,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
@@ -12,7 +17,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     inet::tcp_info::TcpInfo,
-    types::{NlaFlags, ShutdownFlags},
+    types::{AddressFamily, NlaFlags, ShutdownFlags},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -20,15 +25,22 @@ use netlink_packet_core::{append_bytes, EncodeError};
 const INET_DIAG_NONE: u16 = 0;
 const INET_DIAG_MEMINFO: u16 = 1;
 const INET_DIAG_INFO: u16 = 2;
+const INET_DIAG_VEGASINFO: u16 = 3;
 const INET_DIAG_CONG: u16 = 4;
 const INET_DIAG_TOS: u16 = 5;
 const INET_DIAG_TCLASS: u16 = 6;
 const INET_DIAG_SKMEMINFO: u16 = 7;
 const INET_DIAG_SHUTDOWN: u16 = 8;
+const INET_DIAG_DCTCPINFO: u16 = 9;
 const INET_DIAG_PROTOCOL: u16 = 10;
 const INET_DIAG_SKV6ONLY: u16 = 11;
+const INET_DIAG_LOCALS: u16 = 12;
+const INET_DIAG_PEERS: u16 = 13;
+const INET_DIAG_PAD: u16 = 14;
 const INET_DIAG_MARK: u16 = 15;
+const INET_DIAG_BBRINFO: u16 = 16;
 const INET_DIAG_CLASS_ID: u16 = 17;
+const INET_DIAG_MD5SIG: u16 = 18;
 const INET_DIAG_ULP_INFO: u16 = 19;
 const INET_DIAG_SK_BPF_STORAGES: u16 = 20;
 const INET_DIAG_CGROUP_ID: u16 = 21;
@@ -47,6 +59,8 @@ const SK_DIAG_BPF_STORAGE_MAP_VALUE: u16 = 3;
 
 const TCP_CA_NAME_MAX_WITH_NUL: usize = 16;
 const TCP_ULP_NAME_MAX_WITH_NUL: usize = 16;
+const INET_DIAG_SOCKADDR_STORAGE_LEN: usize = 128;
+const TCP_MD5SIG_MAXKEYLEN: usize = 80;
 
 fn parse_utf8_c_string(
     payload: &[u8],
@@ -380,6 +394,645 @@ impl Emitable for MemInfo {
         if let Some(drops) = self.drops {
             append_u32(out, drops);
         }
+        Ok(())
+    }
+}
+
+#[derive(
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    FromBytes,
+    IntoBytes,
+    KnownLayout,
+    Immutable,
+    Unaligned,
+)]
+#[repr(C, packed)]
+struct VegasInfoBuffer {
+    enabled: u32,
+    rtt_count: u32,
+    rtt: u32,
+    min_rtt: u32,
+}
+
+/// Decoded `INET_DIAG_VEGASINFO` payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagVegasInfo {
+    /// Raw `tcpv_enabled` value.
+    pub enabled: u32,
+    /// Number of RTT samples used by Vegas.
+    pub rtt_count: u32,
+    /// Current smoothed RTT in microseconds.
+    pub rtt: u32,
+    /// Minimum observed RTT in microseconds.
+    pub min_rtt: u32,
+    /// Bytes beyond the known `tcpvegas_info` layout.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagVegasInfo {
+    /// Construct an entry with no unknown trailing bytes.
+    pub fn new(enabled: u32, rtt_count: u32, rtt: u32, min_rtt: u32) -> Self {
+        Self {
+            enabled,
+            rtt_count,
+            rtt,
+            min_rtt,
+            remains: Vec::new(),
+        }
+    }
+
+    /// Parse a `tcpvegas_info` payload, retaining unknown trailing bytes.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let (raw, remains) = VegasInfoBuffer::ref_from_prefix(payload)
+            .map_err(|_| {
+                DecodeError::buffer_too_small(
+                    payload.len(),
+                    size_of::<VegasInfoBuffer>(),
+                )
+            })?;
+        Ok(Self {
+            enabled: raw.enabled,
+            rtt_count: raw.rtt_count,
+            rtt: raw.rtt,
+            min_rtt: raw.min_rtt,
+            remains: remains.to_vec(),
+        })
+    }
+}
+
+impl From<&InetDiagVegasInfo> for VegasInfoBuffer {
+    fn from(value: &InetDiagVegasInfo) -> Self {
+        Self {
+            enabled: value.enabled,
+            rtt_count: value.rtt_count,
+            rtt: value.rtt,
+            min_rtt: value.min_rtt,
+        }
+    }
+}
+
+impl Emitable for InetDiagVegasInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        let raw = VegasInfoBuffer::from(self);
+        append_bytes(out, raw.as_bytes());
+        append_bytes(out, &self.remains);
+        Ok(())
+    }
+}
+
+#[derive(
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    FromBytes,
+    IntoBytes,
+    KnownLayout,
+    Immutable,
+    Unaligned,
+)]
+#[repr(C, packed)]
+struct DctcpInfoBuffer {
+    enabled: u16,
+    ce_state: u16,
+    alpha: u32,
+    acked_bytes_ecn: u32,
+    acked_bytes_total: u32,
+}
+
+/// Decoded `INET_DIAG_DCTCPINFO` payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagDctcpInfo {
+    /// Raw `dctcp_enabled` value.
+    pub enabled: u16,
+    /// Raw `dctcp_ce_state` value.
+    pub ce_state: u16,
+    /// DCTCP alpha value.
+    pub alpha: u32,
+    /// Acknowledged bytes marked with ECN.
+    pub acked_bytes_ecn: u32,
+    /// Total acknowledged bytes.
+    pub acked_bytes_total: u32,
+    /// Bytes beyond the known `tcp_dctcp_info` layout.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagDctcpInfo {
+    /// Construct an entry with no unknown trailing bytes.
+    pub fn new(
+        enabled: u16,
+        ce_state: u16,
+        alpha: u32,
+        acked_bytes_ecn: u32,
+        acked_bytes_total: u32,
+    ) -> Self {
+        Self {
+            enabled,
+            ce_state,
+            alpha,
+            acked_bytes_ecn,
+            acked_bytes_total,
+            remains: Vec::new(),
+        }
+    }
+
+    /// Parse a `tcp_dctcp_info` payload, retaining unknown trailing bytes.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let (raw, remains) = DctcpInfoBuffer::ref_from_prefix(payload)
+            .map_err(|_| {
+                DecodeError::buffer_too_small(
+                    payload.len(),
+                    size_of::<DctcpInfoBuffer>(),
+                )
+            })?;
+        Ok(Self {
+            enabled: raw.enabled,
+            ce_state: raw.ce_state,
+            alpha: raw.alpha,
+            acked_bytes_ecn: raw.acked_bytes_ecn,
+            acked_bytes_total: raw.acked_bytes_total,
+            remains: remains.to_vec(),
+        })
+    }
+}
+
+impl From<&InetDiagDctcpInfo> for DctcpInfoBuffer {
+    fn from(value: &InetDiagDctcpInfo) -> Self {
+        Self {
+            enabled: value.enabled,
+            ce_state: value.ce_state,
+            alpha: value.alpha,
+            acked_bytes_ecn: value.acked_bytes_ecn,
+            acked_bytes_total: value.acked_bytes_total,
+        }
+    }
+}
+
+impl Emitable for InetDiagDctcpInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        let raw = DctcpInfoBuffer::from(self);
+        append_bytes(out, raw.as_bytes());
+        append_bytes(out, &self.remains);
+        Ok(())
+    }
+}
+
+#[derive(
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    FromBytes,
+    IntoBytes,
+    KnownLayout,
+    Immutable,
+    Unaligned,
+)]
+#[repr(C, packed)]
+struct BbrInfoBuffer {
+    bandwidth_low: u32,
+    bandwidth_high: u32,
+    min_rtt: u32,
+    pacing_gain: u32,
+    cwnd_gain: u32,
+}
+
+/// Decoded `INET_DIAG_BBRINFO` payload.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagBbrInfo {
+    /// Maximum-filtered bandwidth estimate in bytes per second.
+    pub bandwidth: u64,
+    /// Minimum filtered RTT in microseconds.
+    pub min_rtt: u32,
+    /// Pacing gain shifted left by eight bits.
+    pub pacing_gain: u32,
+    /// Congestion-window gain shifted left by eight bits.
+    pub cwnd_gain: u32,
+    /// Bytes beyond the known `tcp_bbr_info` layout.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagBbrInfo {
+    /// Construct an entry with no unknown trailing bytes.
+    pub fn new(
+        bandwidth: u64,
+        min_rtt: u32,
+        pacing_gain: u32,
+        cwnd_gain: u32,
+    ) -> Self {
+        Self {
+            bandwidth,
+            min_rtt,
+            pacing_gain,
+            cwnd_gain,
+            remains: Vec::new(),
+        }
+    }
+
+    /// Parse a `tcp_bbr_info` payload, retaining unknown trailing bytes.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let (raw, remains) =
+            BbrInfoBuffer::ref_from_prefix(payload).map_err(|_| {
+                DecodeError::buffer_too_small(
+                    payload.len(),
+                    size_of::<BbrInfoBuffer>(),
+                )
+            })?;
+        Ok(Self {
+            bandwidth: u64::from(raw.bandwidth_low)
+                | (u64::from(raw.bandwidth_high) << 32),
+            min_rtt: raw.min_rtt,
+            pacing_gain: raw.pacing_gain,
+            cwnd_gain: raw.cwnd_gain,
+            remains: remains.to_vec(),
+        })
+    }
+}
+
+impl From<&InetDiagBbrInfo> for BbrInfoBuffer {
+    fn from(value: &InetDiagBbrInfo) -> Self {
+        Self {
+            bandwidth_low: value.bandwidth as u32,
+            bandwidth_high: (value.bandwidth >> 32) as u32,
+            min_rtt: value.min_rtt,
+            pacing_gain: value.pacing_gain,
+            cwnd_gain: value.cwnd_gain,
+        }
+    }
+}
+
+impl Emitable for InetDiagBbrInfo {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        let raw = BbrInfoBuffer::from(self);
+        append_bytes(out, raw.as_bytes());
+        append_bytes(out, &self.remains);
+        Ok(())
+    }
+}
+
+/// One `sockaddr_storage` value from `INET_DIAG_LOCALS` or
+/// `INET_DIAG_PEERS`.
+///
+/// The full 128-byte wire value is retained so unknown families, IPv6 flow
+/// and scope fields, and padding round-trip unchanged.
+#[derive(Debug, PartialEq, Eq, Clone, Hash)]
+#[non_exhaustive]
+pub struct InetDiagSocketAddress {
+    bytes: [u8; INET_DIAG_SOCKADDR_STORAGE_LEN],
+}
+
+impl InetDiagSocketAddress {
+    /// Construct from an exact `sockaddr_storage` value.
+    pub fn new(bytes: [u8; INET_DIAG_SOCKADDR_STORAGE_LEN]) -> Self {
+        Self { bytes }
+    }
+
+    /// Construct a `sockaddr_storage` from a Rust socket address.
+    pub fn from_socket_addr(address: SocketAddr) -> Self {
+        let mut bytes = [0u8; INET_DIAG_SOCKADDR_STORAGE_LEN];
+        match address {
+            SocketAddr::V4(address) => {
+                bytes[..2]
+                    .copy_from_slice(&(libc::AF_INET as u16).to_ne_bytes());
+                bytes[2..4].copy_from_slice(&address.port().to_be_bytes());
+                bytes[4..8].copy_from_slice(&address.ip().octets());
+            }
+            SocketAddr::V6(address) => {
+                bytes[..2]
+                    .copy_from_slice(&(libc::AF_INET6 as u16).to_ne_bytes());
+                bytes[2..4].copy_from_slice(&address.port().to_be_bytes());
+                bytes[4..8].copy_from_slice(&address.flowinfo().to_be_bytes());
+                bytes[8..24].copy_from_slice(&address.ip().octets());
+                bytes[24..28]
+                    .copy_from_slice(&address.scope_id().to_ne_bytes());
+            }
+        }
+        Self { bytes }
+    }
+
+    /// Return the exact 128-byte `sockaddr_storage` value.
+    pub fn as_bytes(&self) -> &[u8; INET_DIAG_SOCKADDR_STORAGE_LEN] {
+        &self.bytes
+    }
+
+    /// Consume the value and return its exact wire bytes.
+    pub fn into_bytes(self) -> [u8; INET_DIAG_SOCKADDR_STORAGE_LEN] {
+        self.bytes
+    }
+
+    /// Return the address family encoded in `sa_family`.
+    pub fn family(&self) -> AddressFamily {
+        AddressFamily::from(
+            u16::from_ne_bytes([self.bytes[0], self.bytes[1]]) as u8
+        )
+    }
+
+    /// Return the IPv4 or IPv6 port in host byte order.
+    pub fn port(&self) -> Option<u16> {
+        match self.family() {
+            AddressFamily::Inet | AddressFamily::Inet6 => {
+                Some(u16::from_be_bytes([self.bytes[2], self.bytes[3]]))
+            }
+            _ => None,
+        }
+    }
+
+    /// Return the IPv4 or IPv6 address when the family is recognized.
+    pub fn ip_address(&self) -> Option<IpAddr> {
+        match self.family() {
+            AddressFamily::Inet => Some(IpAddr::V4(Ipv4Addr::new(
+                self.bytes[4],
+                self.bytes[5],
+                self.bytes[6],
+                self.bytes[7],
+            ))),
+            AddressFamily::Inet6 => {
+                let mut octets = [0u8; 16];
+                octets.copy_from_slice(&self.bytes[8..24]);
+                Some(IpAddr::V6(Ipv6Addr::from(octets)))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Default for InetDiagSocketAddress {
+    fn default() -> Self {
+        Self {
+            bytes: [0; INET_DIAG_SOCKADDR_STORAGE_LEN],
+        }
+    }
+}
+
+/// Sequence of `sockaddr_storage` entries in `INET_DIAG_LOCALS` or
+/// `INET_DIAG_PEERS`.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagAddressList {
+    /// Complete 128-byte socket addresses in wire order.
+    pub addresses: Vec<InetDiagSocketAddress>,
+    /// A partial address or unknown trailing bytes.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagAddressList {
+    /// Construct a list with no trailing bytes.
+    pub fn new(addresses: Vec<InetDiagSocketAddress>) -> Self {
+        Self {
+            addresses,
+            remains: Vec::new(),
+        }
+    }
+
+    /// Parse a sequence of `sockaddr_storage` values.
+    ///
+    /// Any incomplete trailing value is retained in [`Self::remains`].
+    pub fn parse(payload: &[u8]) -> Self {
+        let complete_len = payload.len() / INET_DIAG_SOCKADDR_STORAGE_LEN
+            * INET_DIAG_SOCKADDR_STORAGE_LEN;
+        let (complete, remains) = payload.split_at(complete_len);
+        let addresses = complete
+            .chunks_exact(INET_DIAG_SOCKADDR_STORAGE_LEN)
+            .map(|chunk| {
+                let mut bytes = [0u8; INET_DIAG_SOCKADDR_STORAGE_LEN];
+                bytes.copy_from_slice(chunk);
+                InetDiagSocketAddress::new(bytes)
+            })
+            .collect();
+        Self {
+            addresses,
+            remains: remains.to_vec(),
+        }
+    }
+}
+
+impl Emitable for InetDiagAddressList {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        for address in &self.addresses {
+            append_bytes(out, address.as_bytes());
+        }
+        append_bytes(out, &self.remains);
+        Ok(())
+    }
+}
+
+#[derive(
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    FromBytes,
+    IntoBytes,
+    KnownLayout,
+    Immutable,
+    Unaligned,
+)]
+#[repr(C, packed)]
+struct Md5SigBuffer {
+    family: u8,
+    prefix_length: u8,
+    key_length: u16,
+    address: [u8; 16],
+    key: [u8; TCP_MD5SIG_MAXKEYLEN],
+}
+
+/// One `struct tcp_diag_md5sig` entry in `INET_DIAG_MD5SIG`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetDiagMd5Sig {
+    family: AddressFamily,
+    prefix_length: u8,
+    key_length: u16,
+    address: [u8; 16],
+    key: [u8; TCP_MD5SIG_MAXKEYLEN],
+}
+
+impl InetDiagMd5Sig {
+    /// Construct an MD5 signature entry from its wire fields.
+    ///
+    /// The key may contain at most
+    /// `TCP_MD5SIG_MAXKEYLEN` (80) bytes.
+    pub fn new(
+        family: AddressFamily,
+        prefix_length: u8,
+        address: [u8; 16],
+        key: &[u8],
+    ) -> Result<Self, EncodeError> {
+        if key.len() > TCP_MD5SIG_MAXKEYLEN {
+            return Err(EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                format!(
+                    "TCP MD5 key length {} exceeds maximum {}",
+                    key.len(),
+                    TCP_MD5SIG_MAXKEYLEN
+                ),
+            ));
+        }
+        let mut key_bytes = [0u8; TCP_MD5SIG_MAXKEYLEN];
+        key_bytes[..key.len()].copy_from_slice(key);
+        Ok(Self {
+            family,
+            prefix_length,
+            key_length: key.len() as u16,
+            address,
+            key: key_bytes,
+        })
+    }
+
+    /// Parse one exact `tcp_diag_md5sig` entry.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let (raw, remains) =
+            Md5SigBuffer::ref_from_prefix(payload).map_err(|_| {
+                DecodeError::buffer_too_small(
+                    payload.len(),
+                    size_of::<Md5SigBuffer>(),
+                )
+            })?;
+        if !remains.is_empty() {
+            return Err(DecodeError::from(format!(
+                "invalid INET_DIAG_MD5SIG entry length {}: expected {}",
+                payload.len(),
+                size_of::<Md5SigBuffer>()
+            )));
+        }
+        let key_length = raw.key_length;
+        if usize::from(key_length) > TCP_MD5SIG_MAXKEYLEN {
+            return Err(DecodeError::from(format!(
+                "TCP MD5 key length {} exceeds maximum {}",
+                key_length, TCP_MD5SIG_MAXKEYLEN
+            )));
+        }
+        Ok(Self {
+            family: AddressFamily::from(raw.family),
+            prefix_length: raw.prefix_length,
+            key_length,
+            address: raw.address,
+            key: raw.key,
+        })
+    }
+
+    /// Return the address family matched by this key.
+    pub fn family(&self) -> AddressFamily {
+        self.family
+    }
+
+    /// Return the address prefix length.
+    pub fn prefix_length(&self) -> u8 {
+        self.prefix_length
+    }
+
+    /// Return the encoded key length.
+    pub fn key_length(&self) -> u16 {
+        self.key_length
+    }
+
+    /// Return the 16-byte network-order address field.
+    pub fn address(&self) -> [u8; 16] {
+        self.address
+    }
+
+    /// Return the IPv4 or IPv6 address when the family is recognized.
+    pub fn ip_address(&self) -> Option<IpAddr> {
+        match self.family {
+            AddressFamily::Inet => Some(IpAddr::V4(Ipv4Addr::new(
+                self.address[0],
+                self.address[1],
+                self.address[2],
+                self.address[3],
+            ))),
+            AddressFamily::Inet6 => {
+                Some(IpAddr::V6(Ipv6Addr::from(self.address)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Return the active key bytes.
+    pub fn key(&self) -> &[u8] {
+        &self.key[..usize::from(self.key_length)]
+    }
+
+    /// Return the full fixed-size key buffer.
+    pub fn key_bytes(&self) -> &[u8; TCP_MD5SIG_MAXKEYLEN] {
+        &self.key
+    }
+}
+
+impl From<&InetDiagMd5Sig> for Md5SigBuffer {
+    fn from(value: &InetDiagMd5Sig) -> Self {
+        Self {
+            family: u8::from(value.family),
+            prefix_length: value.prefix_length,
+            key_length: value.key_length,
+            address: value.address,
+            key: value.key,
+        }
+    }
+}
+
+impl Emitable for InetDiagMd5Sig {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        let raw = Md5SigBuffer::from(self);
+        append_bytes(out, raw.as_bytes());
+        Ok(())
+    }
+}
+
+/// Sequence of TCP MD5 signature entries in `INET_DIAG_MD5SIG`.
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
+pub struct InetDiagMd5Signatures {
+    /// Complete fixed-size signature entries in wire order.
+    pub entries: Vec<InetDiagMd5Sig>,
+    /// A partial entry or unknown trailing bytes.
+    pub remains: Vec<u8>,
+}
+
+impl InetDiagMd5Signatures {
+    /// Construct a signature list with no trailing bytes.
+    pub fn new(entries: Vec<InetDiagMd5Sig>) -> Self {
+        Self {
+            entries,
+            remains: Vec::new(),
+        }
+    }
+
+    /// Parse complete `tcp_diag_md5sig` entries, retaining a trailing
+    /// partial value in [`Self::remains`].
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let entry_len = size_of::<Md5SigBuffer>();
+        let complete_len = payload.len() / entry_len * entry_len;
+        let (complete, remains) = payload.split_at(complete_len);
+        let mut entries = Vec::with_capacity(complete_len / entry_len);
+        for chunk in complete.chunks_exact(entry_len) {
+            entries.push(
+                InetDiagMd5Sig::parse(chunk)
+                    .context("invalid INET_DIAG_MD5SIG entry")?,
+            );
+        }
+        Ok(Self {
+            entries,
+            remains: remains.to_vec(),
+        })
+    }
+}
+
+impl Emitable for InetDiagMd5Signatures {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        for entry in &self.entries {
+            append_bytes(out, Md5SigBuffer::from(entry).as_bytes());
+        }
+        append_bytes(out, &self.remains);
         Ok(())
     }
 }
@@ -1142,6 +1795,8 @@ pub enum InetDiagAttributeValue {
     LegacyMemInfo(LegacyMemInfo),
     /// the TCP information
     TcpInfo(TcpInfo),
+    /// Vegas congestion-control information.
+    VegasInfo(InetDiagVegasInfo),
     /// the congestion control algorithm used
     Congestion(String),
     /// the TOS of the socket.
@@ -1152,14 +1807,26 @@ pub enum InetDiagAttributeValue {
     MemInfo(MemInfo),
     /// Shutdown state reported by `sk_shutdown`.
     Shutdown(ShutdownFlags),
+    /// DCTCP congestion-control information.
+    DctcpInfo(InetDiagDctcpInfo),
     /// The transport protocol.
     Protocol(IpProtocol),
     /// Whether the socket is IPv6 only, preserving the exact wire byte.
     SkV6Only(InetDiagSkV6Only),
+    /// Local `sockaddr_storage` values, primarily for SCTP diagnostics.
+    LocalAddresses(InetDiagAddressList),
+    /// Peer `sockaddr_storage` values, primarily for SCTP diagnostics.
+    PeerAddresses(InetDiagAddressList),
+    /// 64-bit alignment padding emitted by the kernel.
+    Padding(Vec<u8>),
     /// The mark of the socket.
     Mark(u32),
+    /// BBR congestion-control information.
+    BbrInfo(InetDiagBbrInfo),
     /// The class ID of the socket.
     ClassId(u32),
+    /// TCP MD5 signature entries.
+    Md5Signatures(InetDiagMd5Signatures),
     /// Upper-layer protocol information.
     UlpInfo(InetUlpInfo),
     /// Socket-local BPF storage data.
@@ -1194,15 +1861,22 @@ impl InetDiagAttributeValue {
         match self {
             LegacyMemInfo(_) => INET_DIAG_MEMINFO,
             TcpInfo(_) => INET_DIAG_INFO,
+            VegasInfo(_) => INET_DIAG_VEGASINFO,
             Congestion(_) => INET_DIAG_CONG,
             Tos(_) => INET_DIAG_TOS,
             Tc(_) => INET_DIAG_TCLASS,
             MemInfo(_) => INET_DIAG_SKMEMINFO,
             Shutdown(_) => INET_DIAG_SHUTDOWN,
+            DctcpInfo(_) => INET_DIAG_DCTCPINFO,
             Protocol(_) => INET_DIAG_PROTOCOL,
             SkV6Only(_) => INET_DIAG_SKV6ONLY,
+            LocalAddresses(_) => INET_DIAG_LOCALS,
+            PeerAddresses(_) => INET_DIAG_PEERS,
+            Padding(_) => INET_DIAG_PAD,
             Mark(_) => INET_DIAG_MARK,
+            BbrInfo(_) => INET_DIAG_BBRINFO,
             ClassId(_) => INET_DIAG_CLASS_ID,
+            Md5Signatures(_) => INET_DIAG_MD5SIG,
             UlpInfo(_) => INET_DIAG_ULP_INFO,
             SkBpfStorages(_) => INET_DIAG_SK_BPF_STORAGES,
             CgroupId(_) => INET_DIAG_CGROUP_ID,
@@ -1216,6 +1890,7 @@ impl InetDiagAttributeValue {
         match self {
             LegacyMemInfo(value) => value.emit_nested(out)?,
             TcpInfo(value) => value.emit_nested(out)?,
+            VegasInfo(value) => value.emit_nested(out)?,
             Congestion(s) => {
                 validate_utf8_c_string(
                     s,
@@ -1227,6 +1902,7 @@ impl InetDiagAttributeValue {
             }
             Tos(b) | Tc(b) => out.push(*b),
             Shutdown(flags) => out.push(flags.bits()),
+            DctcpInfo(value) => value.emit_nested(out)?,
             Protocol(protocol) => {
                 let value = u8::try_from(*protocol).map_err(|_| {
                     EncodeError::new(
@@ -1241,8 +1917,14 @@ impl InetDiagAttributeValue {
                 out.push(value);
             }
             SkV6Only(value) => out.push(value.as_u8()),
+            LocalAddresses(value) | PeerAddresses(value) => {
+                value.emit_nested(out)?
+            }
+            Padding(bytes) => append_bytes(out, bytes),
             MemInfo(value) => value.emit_nested(out)?,
             Mark(value) | ClassId(value) => append_u32(out, *value),
+            BbrInfo(value) => value.emit_nested(out)?,
+            Md5Signatures(value) => value.emit_nested(out)?,
             UlpInfo(value) => value.emit_nested(out)?,
             SkBpfStorages(value) => value.emit_nested(out)?,
             CgroupId(value) => append_u64(out, *value),
@@ -1265,6 +1947,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                 let err = "invalid INET_DIAG_INFO value";
                 Self::TcpInfo(TcpInfo::parse(payload).context(err)?)
             }
+            INET_DIAG_VEGASINFO => Self::VegasInfo(
+                InetDiagVegasInfo::parse(payload)
+                    .context("invalid INET_DIAG_VEGASINFO value")?,
+            ),
             INET_DIAG_CONG => Self::Congestion(parse_utf8_c_string(
                 payload,
                 TCP_CA_NAME_MAX_WITH_NUL,
@@ -1286,6 +1972,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                         .context("invalid INET_DIAG_SHUTDOWN value")?,
                 ))
             }
+            INET_DIAG_DCTCPINFO => Self::DctcpInfo(
+                InetDiagDctcpInfo::parse(payload)
+                    .context("invalid INET_DIAG_DCTCPINFO value")?,
+            ),
             INET_DIAG_PROTOCOL => Self::Protocol(
                 parse_u8(payload)
                     .context("invalid INET_DIAG_PROTOCOL value")?
@@ -1295,12 +1985,27 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                 parse_u8(payload)
                     .context("invalid INET_DIAG_SKV6ONLY value")?,
             )),
+            INET_DIAG_LOCALS => {
+                Self::LocalAddresses(InetDiagAddressList::parse(payload))
+            }
+            INET_DIAG_PEERS => {
+                Self::PeerAddresses(InetDiagAddressList::parse(payload))
+            }
+            INET_DIAG_PAD => Self::Padding(payload.to_vec()),
             INET_DIAG_MARK => Self::Mark(
                 parse_u32(payload).context("invalid INET_DIAG_MARK value")?,
+            ),
+            INET_DIAG_BBRINFO => Self::BbrInfo(
+                InetDiagBbrInfo::parse(payload)
+                    .context("invalid INET_DIAG_BBRINFO value")?,
             ),
             INET_DIAG_CLASS_ID => Self::ClassId(
                 parse_u32(payload)
                     .context("invalid INET_DIAG_CLASS_ID value")?,
+            ),
+            INET_DIAG_MD5SIG => Self::Md5Signatures(
+                InetDiagMd5Signatures::parse(payload)
+                    .context("invalid INET_DIAG_MD5SIG value")?,
             ),
             INET_DIAG_ULP_INFO => Self::UlpInfo(
                 parse_ulp_info(payload)
@@ -1337,11 +2042,24 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
 #[cfg(test)]
 mod tests {
     use super::{
-        InetDiagAttribute, InetDiagAttributeValue,
+        InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
+        InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Sig,
+        InetDiagMd5Signatures, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
-        InetDiagSocketOptions, INET_DIAG_SOCKOPT,
+        InetDiagSocketOptions, InetDiagVegasInfo, INET_DIAG_SOCKOPT,
     };
     use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
+    use std::net::SocketAddr;
+
+    use crate::{types::NlaFlags, AddressFamily};
+
+    fn round_trip(attribute: &InetDiagAttribute) {
+        let mut raw = Vec::new();
+        attribute.emit(&mut raw).unwrap();
+        let parsed =
+            InetDiagAttribute::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(&parsed, attribute);
+    }
 
     #[test]
     fn socket_option_bitfields_follow_target_abi_byte_order() {
@@ -1402,5 +2120,114 @@ mod tests {
         let mut emitted = Vec::new();
         options.emit(&mut emitted).unwrap();
         assert_eq!(emitted, raw);
+    }
+
+    #[test]
+    fn congestion_control_attributes_round_trip_with_trailing_bytes() {
+        let mut vegas = InetDiagVegasInfo::new(1, 7, 42, 31);
+        vegas.remains = vec![0xaa, 0xbb];
+        let mut dctcp = InetDiagDctcpInfo::new(1, 2, 3, 4, 5);
+        dctcp.remains = vec![0xcc];
+        let mut bbr = InetDiagBbrInfo::new(0x0000_0007_a120_0000, 11, 739, 739);
+        bbr.remains = vec![0xdd, 0xee];
+
+        for attribute in [
+            InetDiagAttribute::new(InetDiagAttributeValue::VegasInfo(vegas)),
+            InetDiagAttribute::new(InetDiagAttributeValue::DctcpInfo(dctcp)),
+            InetDiagAttribute::new(InetDiagAttributeValue::BbrInfo(bbr)),
+        ] {
+            round_trip(&attribute);
+        }
+    }
+
+    #[test]
+    fn socket_address_lists_round_trip_every_wire_byte() {
+        let v4 = InetDiagSocketAddress::from_socket_addr(
+            "192.0.2.10:443".parse::<SocketAddr>().unwrap(),
+        );
+        assert_eq!(v4.family(), AddressFamily::Inet);
+        assert_eq!(v4.port(), Some(443));
+        assert_eq!(v4.ip_address(), Some("192.0.2.10".parse().unwrap()));
+
+        let v6 = InetDiagSocketAddress::from_socket_addr(
+            "[2001:db8::1]:8443".parse::<SocketAddr>().unwrap(),
+        );
+        assert_eq!(v6.family(), AddressFamily::Inet6);
+        assert_eq!(v6.port(), Some(8443));
+        assert_eq!(v6.ip_address(), Some("2001:db8::1".parse().unwrap()));
+
+        let unknown = InetDiagSocketAddress::new([0x5a; 128]);
+        assert_eq!(unknown.port(), None);
+        assert_eq!(unknown.ip_address(), None);
+
+        let mut list = InetDiagAddressList::new(vec![v4, v6, unknown]);
+        list.remains = vec![1, 2, 3];
+        let local = InetDiagAttribute::new(
+            InetDiagAttributeValue::LocalAddresses(list.clone()),
+        )
+        .with_flags(NlaFlags::from_bits_retain(0x4000));
+        round_trip(&local);
+
+        let InetDiagAttributeValue::LocalAddresses(parsed) = &local.value
+        else {
+            panic!("expected a local address list");
+        };
+        assert_eq!(parsed, &list);
+        let mut expected_prefix = [0u8; 8];
+        expected_prefix[..2]
+            .copy_from_slice(&(libc::AF_INET as u16).to_ne_bytes());
+        expected_prefix[2..4].copy_from_slice(&443u16.to_be_bytes());
+        expected_prefix[4..8].copy_from_slice(&[192, 0, 2, 10]);
+        assert_eq!(&parsed.addresses[0].as_bytes()[..8], &expected_prefix);
+    }
+
+    #[test]
+    fn md5_signature_entries_and_lists_round_trip() {
+        let mut address = [0u8; 16];
+        address[..4].copy_from_slice(&[192, 0, 2, 20]);
+        let entry =
+            InetDiagMd5Sig::new(AddressFamily::Inet, 32, address, b"secret")
+                .unwrap();
+        assert_eq!(entry.family(), AddressFamily::Inet);
+        assert_eq!(entry.prefix_length(), 32);
+        assert_eq!(entry.key_length(), 6);
+        assert_eq!(entry.key(), b"secret");
+        assert_eq!(entry.ip_address(), Some("192.0.2.20".parse().unwrap()));
+
+        let mut signatures =
+            InetDiagMd5Signatures::new(vec![entry.clone(), entry]);
+        signatures.remains = vec![0xaa, 0xbb];
+        let attribute = InetDiagAttribute::new(
+            InetDiagAttributeValue::Md5Signatures(signatures.clone()),
+        );
+        round_trip(&attribute);
+
+        let InetDiagAttributeValue::Md5Signatures(parsed) = &attribute.value
+        else {
+            panic!("expected MD5 signatures");
+        };
+        assert_eq!(parsed, &signatures);
+
+        assert!(InetDiagMd5Sig::new(
+            AddressFamily::Inet,
+            32,
+            address,
+            &[0; 81]
+        )
+        .is_err());
+
+        let mut invalid = [0u8; 100];
+        invalid[2..4].copy_from_slice(&81u16.to_ne_bytes());
+        assert!(InetDiagMd5Signatures::parse(&invalid).is_err());
+    }
+
+    #[test]
+    fn padding_attribute_preserves_any_payload() {
+        for payload in [Vec::new(), vec![0xaa, 0xbb]] {
+            let attribute = InetDiagAttribute::new(
+                InetDiagAttributeValue::Padding(payload),
+            );
+            round_trip(&attribute);
+        }
     }
 }

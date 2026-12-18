@@ -14,21 +14,23 @@ use netlink_packet_core::{
 };
 use netlink_packet_sock_diag::{
     inet::{
-        ExtensionFlags, InetDiagAttribute, InetDiagAttributeValue,
-        InetDiagBpfStorageRequest, InetDiagBpfStorageRequestValue,
-        InetDiagBpfStorages, InetDiagBytecode, InetDiagRequestAttribute,
-        InetDiagRequestAttributeValue, InetDiagSkBpfStorage,
-        InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
-        InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
-        InetDiagSkBpfStorages, InetDiagSkV6Only,
+        ExtensionFlags, InetDiagAddressList, InetDiagAttribute,
+        InetDiagAttributeValue, InetDiagBbrInfo, InetDiagBpfStorageRequest,
+        InetDiagBpfStorageRequestValue, InetDiagBpfStorages, InetDiagBytecode,
+        InetDiagDctcpInfo, InetDiagMd5Sig, InetDiagMd5Signatures,
+        InetDiagRequestAttribute, InetDiagRequestAttributeValue,
+        InetDiagSkBpfStorage, InetDiagSkBpfStorageAttribute,
+        InetDiagSkBpfStorageAttributeValue, InetDiagSkBpfStorageEntry,
+        InetDiagSkBpfStorageEntryValue, InetDiagSkBpfStorages,
+        InetDiagSkV6Only, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
-        InetDiagSocketOptions, InetRequest, InetResponse, InetResponseHeader,
-        InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
-        InetUlpInfoAttributeValue, InetUlpMptcpInfo, InetUlpTlsInfo,
-        IpProtocol, LegacyMemInfo, MemInfo, RawProtocol, ShutdownFlags,
-        SocketCookie, SocketId, SocketIdV4, SocketIdV6, SocketState,
-        StateFlags, TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions,
-        TcpInfo, TcpInfoOptions, TcpWindowScale, Timer,
+        InetDiagSocketOptions, InetDiagVegasInfo, InetRequest, InetResponse,
+        InetResponseHeader, InetSkBpfStorageValue, InetUlpInfo,
+        InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpInfo,
+        InetUlpTlsInfo, IpProtocol, LegacyMemInfo, MemInfo, RawProtocol,
+        ShutdownFlags, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
+        SocketState, StateFlags, TcpCongestionState, TcpDeliveryRateFlags,
+        TcpEcnOptions, TcpInfo, TcpInfoOptions, TcpWindowScale, Timer,
     },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
@@ -513,6 +515,37 @@ fn public_inet_request_and_response_builders_round_trip() {
         socket_options
     );
 
+    let mut vegas_info = InetDiagVegasInfo::new(1, 7, 20, 10);
+    vegas_info.remains = vec![0xaa];
+    let dctcp_info = InetDiagDctcpInfo::new(1, 0, 32, 100, 200);
+    let bbr_info = InetDiagBbrInfo::new(123_456, 10, 256, 512);
+    let mut local_addresses = InetDiagAddressList::new(vec![
+        InetDiagSocketAddress::from_socket_addr(
+            "127.0.0.1:1234".parse().unwrap(),
+        ),
+        InetDiagSocketAddress::from_socket_addr(
+            "[2001:db8::1]:4321".parse().unwrap(),
+        ),
+    ]);
+    local_addresses.remains = vec![0xbb];
+    let peer_addresses = InetDiagAddressList::new(vec![
+        InetDiagSocketAddress::from_socket_addr(
+            "192.0.2.1:443".parse().unwrap(),
+        ),
+    ]);
+    let mut md5_address = [0u8; 16];
+    md5_address[..4].copy_from_slice(&[192, 0, 2, 1]);
+    let md5_entry = InetDiagMd5Sig::new(
+        AddressFamily::Inet,
+        32,
+        md5_address,
+        b"public-api-key",
+    )
+    .unwrap();
+    assert_eq!(md5_entry.ip_address(), Some("192.0.2.1".parse().unwrap()));
+    let mut md5_signatures = InetDiagMd5Signatures::new(vec![md5_entry]);
+    md5_signatures.remains = vec![0xcc];
+
     let tls_info = InetUlpTlsInfo::new(vec![1, 2]);
     let mptcp_info = InetUlpMptcpInfo::new(vec![3, 4]);
     assert_eq!(tls_info.as_bytes(), &[1, 2]);
@@ -586,6 +619,7 @@ fn public_inet_request_and_response_builders_round_trip() {
     let response_attribute_values = vec![
         InetDiagAttributeValue::LegacyMemInfo(legacy_mem),
         InetDiagAttributeValue::TcpInfo(TcpInfo::new()),
+        InetDiagAttributeValue::VegasInfo(vegas_info),
         InetDiagAttributeValue::Congestion("cubic".to_owned()),
         InetDiagAttributeValue::Tos(1),
         InetDiagAttributeValue::Tc(2),
@@ -593,10 +627,16 @@ fn public_inet_request_and_response_builders_round_trip() {
         InetDiagAttributeValue::Shutdown(
             ShutdownFlags::RECEIVE | ShutdownFlags::from_bits_retain(0x80),
         ),
+        InetDiagAttributeValue::DctcpInfo(dctcp_info),
         InetDiagAttributeValue::Protocol(IpProtocol::Tcp),
         InetDiagAttributeValue::SkV6Only(InetDiagSkV6Only::ENABLED),
+        InetDiagAttributeValue::LocalAddresses(local_addresses),
+        InetDiagAttributeValue::PeerAddresses(peer_addresses),
+        InetDiagAttributeValue::Padding(vec![0xdd]),
         InetDiagAttributeValue::Mark(16),
+        InetDiagAttributeValue::BbrInfo(bbr_info),
         InetDiagAttributeValue::ClassId(17),
+        InetDiagAttributeValue::Md5Signatures(md5_signatures),
         InetDiagAttributeValue::UlpInfo(ulp_info),
         InetDiagAttributeValue::SkBpfStorages(bpf_storages),
         InetDiagAttributeValue::CgroupId(0x1234_5678_9abc_def0),
@@ -621,6 +661,15 @@ fn public_inet_request_and_response_builders_round_trip() {
             .with_inode(23),
     )
     .with_attributes(response_attributes.clone());
+    assert_eq!(response.vegas_info().unwrap().rtt, 20);
+    assert_eq!(response.dctcp_info().unwrap().acked_bytes_total, 200);
+    assert_eq!(response.bbr_info().unwrap().bandwidth, 123_456);
+    assert_eq!(response.local_addresses().unwrap().addresses.len(), 2);
+    assert_eq!(response.peer_addresses().unwrap().addresses.len(), 1);
+    assert_eq!(
+        response.md5_signatures().unwrap().entries[0].key(),
+        b"public-api-key"
+    );
     assert!(response.ulp_info().is_some());
     assert!(response.sk_bpf_storages().is_some());
     assert_eq!(response.cgroup_id(), Some(0x1234_5678_9abc_def0));

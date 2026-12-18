@@ -11,8 +11,10 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     inet::{
         attributes::{
-            InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorages,
-            InetDiagSocketOptions, InetUlpInfo,
+            InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
+            InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Signatures,
+            InetDiagSkBpfStorages, InetDiagSocketOptions, InetDiagVegasInfo,
+            InetUlpInfo,
         },
         socket_id::SocketIdBuffer,
         SocketId,
@@ -370,6 +372,78 @@ impl InetResponse {
         self.attributes.iter().find_map(|attribute| {
             if let InetDiagAttributeValue::UlpInfo(info) = &attribute.value {
                 Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded Vegas congestion-control information.
+    pub fn vegas_info(&self) -> Option<&InetDiagVegasInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::VegasInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded DCTCP congestion-control information.
+    pub fn dctcp_info(&self) -> Option<&InetDiagDctcpInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::DctcpInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded BBR congestion-control information.
+    pub fn bbr_info(&self) -> Option<&InetDiagBbrInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::BbrInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded local SCTP socket addresses.
+    pub fn local_addresses(&self) -> Option<&InetDiagAddressList> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::LocalAddresses(addresses) =
+                &attribute.value
+            {
+                Some(addresses)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded peer SCTP socket addresses.
+    pub fn peer_addresses(&self) -> Option<&InetDiagAddressList> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::PeerAddresses(addresses) =
+                &attribute.value
+            {
+                Some(addresses)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded TCP MD5 signature entries.
+    pub fn md5_signatures(&self) -> Option<&InetDiagMd5Signatures> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::Md5Signatures(signatures) =
+                &attribute.value
+            {
+                Some(signatures)
             } else {
                 None
             }
