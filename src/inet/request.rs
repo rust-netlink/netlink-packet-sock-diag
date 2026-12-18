@@ -5,17 +5,69 @@ use std::{convert::TryFrom, mem::size_of};
 use bitflags::bitflags;
 use netlink_packet_core::{
     DecodeError, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
-    IpProtocol, Parseable, ParseableParametrized,
+    IpProtocol, NlasIterator, Parseable, ParseableParametrized,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    inet::{socket_id::SocketIdBuffer, SocketId},
+    inet::{
+        request_attributes::InetDiagRequestAttribute,
+        socket_id::SocketIdBuffer, SocketId,
+    },
     types::AddressFamily,
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
+/// The `sdiag_raw_protocol` byte in `inet_diag_req_raw`.
+///
+/// The UAPI reuses `inet_diag_req_v2.pad` for this field. Zero is the
+/// normal padding value and is retained as [`RawProtocol::NONE`]; nonzero
+/// protocol numbers map back to [`RawProtocol::as_ip_protocol`].
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+#[non_exhaustive]
+pub struct RawProtocol(u8);
+
+impl RawProtocol {
+    /// Normal zero-padding value.
+    pub const NONE: Self = Self(0);
+
+    /// Construct from the exact wire byte.
+    pub const fn new(raw: u8) -> Self {
+        Self(raw)
+    }
+
+    /// Return the exact wire byte.
+    pub const fn as_u8(self) -> u8 {
+        self.0
+    }
+
+    /// Interpret a nonzero raw protocol byte as an [`IpProtocol`].
+    pub fn as_ip_protocol(self) -> Option<IpProtocol> {
+        if self.0 == 0 {
+            None
+        } else {
+            match IpProtocol::from(self.0) {
+                IpProtocol::Hopopts => None,
+                protocol => Some(protocol),
+            }
+        }
+    }
+}
+
+impl From<u8> for RawProtocol {
+    fn from(raw: u8) -> Self {
+        Self::new(raw)
+    }
+}
+
+impl From<RawProtocol> for u8 {
+    fn from(protocol: RawProtocol) -> Self {
+        protocol.as_u8()
+    }
+}
+
 #[derive(
     Debug,
     PartialEq,
@@ -32,10 +84,12 @@ pub(crate) struct InetRequestBuffer {
     family: u8,
     protocol: u8,
     extensions: u8,
-    pad: u8,
+    raw_protocol: u8,
     states: u32,
     socket_id: [u8; size_of::<SocketIdBuffer>()],
 }
+
+const INET_REQUEST_HEADER_LEN: usize = size_of::<InetRequestBuffer>();
 
 /// A request for Ipv4 and Ipv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -52,6 +106,9 @@ pub struct InetRequest {
     pub extensions: ExtensionFlags,
     /// Bitmask that defines a filter of TCP socket states
     pub states: StateFlags,
+    /// Direct underlying protocol for `IPPROTO_RAW` sockets; also retains any
+    /// nonzero value found in the UAPI's reused `pad` byte.
+    pub raw_protocol: RawProtocol,
     /// A socket ID object that is used in dump requests, in queries
     /// about individual sockets, and is reported back in each
     /// response.
@@ -59,6 +116,8 @@ pub struct InetRequest {
     /// Unlike UNIX domain sockets, IPv4 and IPv6 sockets are
     /// identified using addresses and ports.
     pub socket_id: SocketId,
+    /// Attributes appended after the fixed `inet_diag_req_v2` header.
+    pub attributes: Vec<InetDiagRequestAttribute>,
 }
 
 impl InetRequest {
@@ -68,7 +127,9 @@ impl InetRequest {
             protocol: IpProtocol::Tcp,
             extensions: ExtensionFlags::empty(),
             states: StateFlags::empty(),
+            raw_protocol: RawProtocol::NONE,
             socket_id,
+            attributes: Vec::new(),
         }
     }
 
@@ -92,6 +153,30 @@ impl InetRequest {
     /// Set the socket-state filter mask.
     pub fn with_states(mut self, states: StateFlags) -> Self {
         self.states = states;
+        self
+    }
+
+    /// Set the raw-socket underlying protocol byte.
+    pub fn with_raw_protocol(mut self, raw_protocol: RawProtocol) -> Self {
+        self.raw_protocol = raw_protocol;
+        self
+    }
+
+    /// Replace all attributes appended after the fixed request header.
+    pub fn with_attributes(
+        mut self,
+        attributes: Vec<InetDiagRequestAttribute>,
+    ) -> Self {
+        self.attributes = attributes;
+        self
+    }
+
+    /// Append one attribute after the fixed request header.
+    pub fn push_attribute(
+        mut self,
+        attribute: InetDiagRequestAttribute,
+    ) -> Self {
+        self.attributes.push(attribute);
         self
     }
 }
@@ -172,11 +257,11 @@ bitflags! {
 
 impl Parseable<[u8]> for InetRequest {
     fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
-        let (raw, _) =
+        let (raw, attributes_payload) =
             InetRequestBuffer::ref_from_prefix(payload).map_err(|_| {
                 DecodeError::buffer_too_small(
                     payload.len(),
-                    size_of::<InetRequestBuffer>(),
+                    INET_REQUEST_HEADER_LEN,
                 )
             })?;
 
@@ -193,12 +278,21 @@ impl Parseable<[u8]> for InetRequest {
         let socket_id =
             SocketId::parse_with_param(raw.socket_id.as_bytes(), raw.family)
                 .context(err)?;
+        let mut attributes = Vec::new();
+        for nla in NlasIterator::new(attributes_payload)? {
+            attributes.push(
+                InetDiagRequestAttribute::parse(&nla)
+                    .context("failed to parse inet request attributes")?,
+            );
+        }
 
         Ok(Self {
             protocol: IpProtocol::from(raw.protocol),
             extensions: ExtensionFlags::from_bits_retain(raw.extensions),
             states: StateFlags::from_bits_retain(raw.states),
+            raw_protocol: RawProtocol::new(raw.raw_protocol),
             socket_id,
+            attributes,
         })
     }
 }
@@ -223,7 +317,7 @@ impl TryFrom<&InetRequest> for InetRequestBuffer {
             family: value.family().into(),
             protocol,
             extensions: value.extensions.bits(),
-            pad: 0,
+            raw_protocol: value.raw_protocol.as_u8(),
             states: value.states.bits(),
             socket_id,
         })
@@ -234,6 +328,7 @@ impl Emitable for InetRequest {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = InetRequestBuffer::try_from(self)?;
         append_bytes(out, raw.as_bytes());
+        self.attributes.as_slice().emit_nested(out)?;
         Ok(())
     }
 }

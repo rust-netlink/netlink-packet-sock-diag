@@ -130,6 +130,16 @@ pub const INET_DIAG_BBRINFO: u16 = 16;
 pub const INET_DIAG_CLASS_ID: u16 = 17;
 pub const INET_DIAG_MD5SIG: u16 = 18;
 
+// Request attributes for inet_diag_req_v2
+pub const INET_DIAG_REQ_NONE: u16 = 0;
+pub const INET_DIAG_REQ_BYTECODE: u16 = 1;
+pub const INET_DIAG_REQ_SK_BPF_STORAGES: u16 = 2;
+pub const INET_DIAG_REQ_PROTOCOL: u16 = 3;
+
+// Nested attributes inside INET_DIAG_REQ_SK_BPF_STORAGES
+pub const SK_DIAG_BPF_STORAGE_REQ_NONE: u16 = 0;
+pub const SK_DIAG_BPF_STORAGE_REQ_MAP_FD: u16 = 1;
+
 /// (both server and client) represents an open connection, data
 /// received can be delivered to the user. The normal state for the
 /// data transfer phase of the connection.
