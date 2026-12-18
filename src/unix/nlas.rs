@@ -12,7 +12,7 @@ use netlink_packet_core::{
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::constants::*;
+use crate::{constants::*, types::ShutdownFlags};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -102,8 +102,8 @@ pub enum Nla {
     ReceiveQueueLength(u32, u32),
     /// Socket memory information. See [`MemInfo`] for more details.
     MemInfo(MemInfo),
-    /// Shutown state: one of [`SHUT_RD`], [`SHUT_WR`] or [`SHUT_RDWR`]
-    Shutdown(u8),
+    /// Shutdown state reported by `sk_shutdown`.
+    Shutdown(ShutdownFlags),
     /// Socket owner UID.
     Uid(u32),
     /// Unknown attribute
@@ -344,7 +344,7 @@ impl netlink_packet_core::Nla for Nla {
                 append_u32(out, v2);
             }
             MemInfo(ref value) => value.emit_nested(out)?,
-            Shutdown(value) => out.push(value),
+            Shutdown(value) => out.push(value.bits()),
             Uid(value) => append_u32(out, value),
             Other(ref attr) => return attr.emit_value(out),
         }
@@ -407,10 +407,12 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
                 let err = "invalid UNIX_DIAG_MEMINFO value";
                 Self::MemInfo(MemInfo::parse(payload).context(err)?)
             }
-            UNIX_DIAG_SHUTDOWN => Self::Shutdown(
-                parse_u8(payload)
-                    .context("invalid UNIX_DIAG_SHUTDOWN value")?,
-            ),
+            UNIX_DIAG_SHUTDOWN => {
+                Self::Shutdown(ShutdownFlags::from_bits_retain(
+                    parse_u8(payload)
+                        .context("invalid UNIX_DIAG_SHUTDOWN value")?,
+                ))
+            }
             UNIX_DIAG_UID => Self::Uid(
                 parse_u32(payload).context("invalid UNIX_DIAG_UID value")?,
             ),

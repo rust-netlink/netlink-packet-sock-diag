@@ -10,15 +10,15 @@ use crate::{
     constants::*,
     inet::{
         nlas::Nla, ExtensionFlags, InetRequest, InetResponse,
-        InetResponseHeader, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
-        StateFlags, Timer,
+        InetResponseHeader, IpProtocol, ShutdownFlags, SocketCookie, SocketId,
+        SocketIdV4, SocketIdV6, SocketState, StateFlags, Timer,
     },
     AddressFamily,
 };
 
 lazy_static! {
     static ref REQ_UDP: InetRequest = InetRequest {
-        protocol: IPPROTO_UDP,
+        protocol: IpProtocol::Udp,
         extensions: ExtensionFlags::empty(),
         states: StateFlags::ESTABLISHED,
         socket_id: SocketId::v4_dump(),
@@ -76,7 +76,7 @@ fn parse_udp_req_preserves_unknown_state_bits() {
 lazy_static! {
     static ref RESP_TCP: InetResponse = InetResponse {
         header: InetResponseHeader {
-            state: TCP_ESTABLISHED,
+            state: SocketState::Established,
             timer: Some(Timer::KeepAlive {
                 expires: Duration::from_millis(0x0000_6080),
                 probes: 0,
@@ -96,7 +96,7 @@ lazy_static! {
                 ]),
             }),
         },
-        nlas: smallvec![Nla::Shutdown(0)],
+        nlas: smallvec![Nla::Shutdown(ShutdownFlags::empty())],
     };
 }
 
@@ -197,6 +197,28 @@ fn emit_rejects_timer_duration_overflow() {
 
     let mut buf = Vec::new();
     assert!(response.emit(&mut buf).is_err());
+}
+
+#[test]
+fn unknown_socket_state_round_trips() {
+    let mut payload = RESP_TCP_BUF;
+    payload[1] = 0x7f;
+
+    let parsed = InetResponse::parse(&payload[..]).unwrap();
+    assert_eq!(parsed.header.state, SocketState::Other(0x7f));
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
+#[test]
+fn fixed_header_rejects_protocol_that_does_not_fit_in_u8() {
+    let mut request = (*REQ_UDP).clone();
+    request.protocol = IpProtocol::Mptcp;
+
+    let mut buf = Vec::new();
+    assert!(request.emit(&mut buf).is_err());
 }
 
 #[test]

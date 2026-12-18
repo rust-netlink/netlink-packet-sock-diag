@@ -10,6 +10,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
+    types::{ShutdownFlags, SocketKind, SocketState},
     unix::nlas::{MemInfo, Nla, UnixDiagName, Vfs},
 };
 
@@ -37,17 +38,16 @@ pub(crate) struct UnixResponseBuffer {
     cookie: [u8; 8],
 }
 
-/// The response to a query for IPv4 or IPv6 sockets
+/// The fixed header of a Unix-domain socket diagnostic response.
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct UnixResponseHeader {
-    /// One of `SOCK_PACKET`, `SOCK_STREAM`, or `SOCK_SEQPACKET`
-    pub kind: u8,
-    /// State of the socket. According to `man 7 sock_diag` it can be
-    /// either `TCP_ESTABLISHED` or `TCP_LISTEN`. However datagram
-    /// UNIX sockets are not connection oriented so I would assume
-    /// that this field can also take other value (maybe `0`) for
-    /// these sockets.
-    pub state: u8,
+    /// Socket type. Unix-domain sockets are normally `SOCK_STREAM`,
+    /// `SOCK_DGRAM`, or `SOCK_SEQPACKET`.
+    pub kind: SocketKind,
+    /// Kernel socket state. Unix sockets reuse the Linux TCP state
+    /// numbering; common values are `TCP_ESTABLISHED` and `TCP_LISTEN`, and
+    /// unconnected sockets may report zero.
+    pub state: SocketState,
     /// Socket inode number.
     pub inode: u32,
     pub cookie: [u8; 8],
@@ -71,8 +71,8 @@ impl Parseable<[u8]> for UnixResponseHeader {
         }
 
         Ok(Self {
-            kind: raw.kind,
-            state: raw.state,
+            kind: SocketKind::from(raw.kind),
+            state: SocketState::from(raw.state),
             inode: raw.inode,
             cookie: raw.cookie,
         })
@@ -83,8 +83,8 @@ impl From<&UnixResponseHeader> for UnixResponseBuffer {
     fn from(header: &UnixResponseHeader) -> Self {
         Self {
             family: AF_UNIX,
-            kind: header.kind,
-            state: header.state,
+            kind: header.kind.into(),
+            state: header.state.into(),
             pad: 0,
             inode: header.inode,
             cookie: header.cookie,
@@ -157,7 +157,7 @@ impl UnixResponse {
         })
     }
 
-    pub fn shutdown_state(&self) -> Option<u8> {
+    pub fn shutdown_state(&self) -> Option<ShutdownFlags> {
         self.nlas.iter().find_map(|nla| {
             if let Nla::Shutdown(shutdown_state) = nla {
                 Some(*shutdown_state)
@@ -188,7 +188,7 @@ impl UnixResponse {
     }
 
     pub fn number_of_pending_connection(&self) -> Option<u32> {
-        if self.header.state == TCP_LISTEN {
+        if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(n, _)| n)
         } else {
             None
@@ -196,7 +196,7 @@ impl UnixResponse {
     }
 
     pub fn max_number_of_pending_connection(&self) -> Option<u32> {
-        if self.header.state == TCP_LISTEN {
+        if self.header.state == SocketState::Listen {
             self.receive_queue_length().map(|(_, n)| n)
         } else {
             None
@@ -204,7 +204,7 @@ impl UnixResponse {
     }
 
     pub fn receive_queue_size(&self) -> Option<u32> {
-        if self.header.state == TCP_LISTEN {
+        if self.header.state == SocketState::Listen {
             None
         } else {
             self.receive_queue_length().map(|(n, _)| n)
@@ -212,7 +212,7 @@ impl UnixResponse {
     }
 
     pub fn send_queue_size(&self) -> Option<u32> {
-        if self.header.state == TCP_LISTEN {
+        if self.header.state == SocketState::Listen {
             None
         } else {
             self.receive_queue_length().map(|(_, n)| n)

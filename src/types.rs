@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use bitflags::bitflags;
+
 use crate::constants::*;
 
 /// An address family value from `<sys/socket.h>` / Linux UAPI.
@@ -237,9 +239,199 @@ impl fmt::Display for AddressFamily {
     }
 }
 
+/// A socket state value as reported by sock-diag.
+///
+/// These values share Linux's `enum` from `net/tcp_states.h`. Unknown values
+/// are retained in [`SocketState::Other`] and round-trip byte for byte.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum SocketState {
+    /// A state value not known to this crate. Zero is the default value and
+    /// is itself not a named Linux state.
+    Other(u8),
+    /// `TCP_ESTABLISHED`
+    Established,
+    /// `TCP_SYN_SENT`
+    SynSent,
+    /// `TCP_SYN_RECV`
+    SynRecv,
+    /// `TCP_FIN_WAIT1`
+    FinWait1,
+    /// `TCP_FIN_WAIT2`
+    FinWait2,
+    /// `TCP_TIME_WAIT`
+    TimeWait,
+    /// `TCP_CLOSE`
+    Close,
+    /// `TCP_CLOSE_WAIT`
+    CloseWait,
+    /// `TCP_LAST_ACK`
+    LastAck,
+    /// `TCP_LISTEN`
+    Listen,
+    /// `TCP_CLOSING`
+    Closing,
+    /// `TCP_NEW_SYN_RECV`
+    NewSynRecv,
+    /// `TCP_BOUND_INACTIVE`, a pseudo-state used by `inet_diag`
+    BoundInactive,
+}
+
+impl Default for SocketState {
+    fn default() -> Self {
+        Self::Other(0)
+    }
+}
+
+impl SocketState {
+    /// Construct a state while mapping every known value to its semantic
+    /// variant.
+    pub const fn from_u8(value: u8) -> Self {
+        match value {
+            TCP_ESTABLISHED => Self::Established,
+            TCP_SYN_SENT => Self::SynSent,
+            TCP_SYN_RECV => Self::SynRecv,
+            TCP_FIN_WAIT1 => Self::FinWait1,
+            TCP_FIN_WAIT2 => Self::FinWait2,
+            TCP_TIME_WAIT => Self::TimeWait,
+            TCP_CLOSE => Self::Close,
+            TCP_CLOSE_WAIT => Self::CloseWait,
+            TCP_LAST_ACK => Self::LastAck,
+            TCP_LISTEN => Self::Listen,
+            TCP_CLOSING => Self::Closing,
+            TCP_NEW_SYN_RECV => Self::NewSynRecv,
+            TCP_BOUND_INACTIVE => Self::BoundInactive,
+            value => Self::Other(value),
+        }
+    }
+
+    /// Return the byte emitted on the wire.
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Established => TCP_ESTABLISHED,
+            Self::SynSent => TCP_SYN_SENT,
+            Self::SynRecv => TCP_SYN_RECV,
+            Self::FinWait1 => TCP_FIN_WAIT1,
+            Self::FinWait2 => TCP_FIN_WAIT2,
+            Self::TimeWait => TCP_TIME_WAIT,
+            Self::Close => TCP_CLOSE,
+            Self::CloseWait => TCP_CLOSE_WAIT,
+            Self::LastAck => TCP_LAST_ACK,
+            Self::Listen => TCP_LISTEN,
+            Self::Closing => TCP_CLOSING,
+            Self::NewSynRecv => TCP_NEW_SYN_RECV,
+            Self::BoundInactive => TCP_BOUND_INACTIVE,
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl From<u8> for SocketState {
+    fn from(value: u8) -> Self {
+        Self::from_u8(value)
+    }
+}
+
+impl From<SocketState> for u8 {
+    fn from(value: SocketState) -> Self {
+        value.as_u8()
+    }
+}
+
+/// A socket type value from `socket(2)` / `<linux/net.h>`.
+///
+/// Unix-domain diagnostics use `Stream`, `Datagram`, and `SeqPacket`, while
+/// other sock-diag families may report any of the remaining values. Unknown
+/// values are preserved losslessly.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum SocketKind {
+    /// A kind value not known to this crate. Zero is the default value and
+    /// is itself not a named socket kind.
+    Other(u8),
+    /// `SOCK_STREAM`
+    Stream,
+    /// `SOCK_DGRAM`
+    Datagram,
+    /// `SOCK_RAW`
+    Raw,
+    /// `SOCK_RDM`
+    Rdm,
+    /// `SOCK_SEQPACKET`
+    SeqPacket,
+    /// `SOCK_DCCP`
+    Dccp,
+    /// `SOCK_PACKET`
+    Packet,
+}
+
+impl Default for SocketKind {
+    fn default() -> Self {
+        Self::Other(0)
+    }
+}
+
+impl SocketKind {
+    /// Convert a raw socket kind into its named representation.
+    pub const fn from_u8(value: u8) -> Self {
+        match value {
+            SOCK_STREAM => Self::Stream,
+            SOCK_DGRAM => Self::Datagram,
+            SOCK_RAW => Self::Raw,
+            SOCK_RDM => Self::Rdm,
+            SOCK_SEQPACKET => Self::SeqPacket,
+            6 => Self::Dccp,
+            SOCK_PACKET => Self::Packet,
+            value => Self::Other(value),
+        }
+    }
+
+    /// Return the byte emitted on the wire.
+    pub const fn as_u8(self) -> u8 {
+        match self {
+            Self::Stream => SOCK_STREAM,
+            Self::Datagram => SOCK_DGRAM,
+            Self::Raw => SOCK_RAW,
+            Self::Rdm => SOCK_RDM,
+            Self::SeqPacket => SOCK_SEQPACKET,
+            Self::Dccp => 6,
+            Self::Packet => SOCK_PACKET,
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl From<u8> for SocketKind {
+    fn from(value: u8) -> Self {
+        Self::from_u8(value)
+    }
+}
+
+impl From<SocketKind> for u8 {
+    fn from(value: SocketKind) -> Self {
+        value.as_u8()
+    }
+}
+
+bitflags! {
+    /// The `sk_shutdown` bitmask reported by `INET_DIAG_SHUTDOWN` and
+    /// `UNIX_DIAG_SHUTDOWN`.
+    ///
+    /// These bits are independent of the `SHUT_RD`, `SHUT_WR`, and
+    /// `SHUT_RDWR` arguments accepted by `shutdown(2)`. Unknown bits are
+    /// retained.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+    pub struct ShutdownFlags: u8 {
+        /// The receive side is shut down (`RCV_SHUTDOWN`).
+        const RECEIVE = 1 << 0;
+        /// The send side is shut down (`SEND_SHUTDOWN`).
+        const SEND = 1 << 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::AddressFamily;
+    use super::{AddressFamily, ShutdownFlags, SocketKind, SocketState};
     use crate::constants::*;
 
     #[test]
@@ -256,5 +448,23 @@ mod tests {
         assert_eq!(AddressFamily::from(AF_NETLINK), AddressFamily::Route);
         assert_eq!(AddressFamily::Other(0xfe), AddressFamily::from(0xfe));
         assert_eq!(AddressFamily::from(0xfe).to_string(), "254");
+    }
+
+    #[test]
+    fn state_and_kind_round_trip_every_byte() {
+        for value in u8::MIN..=u8::MAX {
+            assert_eq!(SocketState::from(value).as_u8(), value);
+            assert_eq!(SocketKind::from(value).as_u8(), value);
+        }
+        assert_eq!(SocketState::from(255), SocketState::Other(255));
+        assert_eq!(SocketKind::from(255), SocketKind::Other(255));
+    }
+
+    #[test]
+    fn shutdown_retains_unknown_bits() {
+        let flags = ShutdownFlags::from_bits_retain(0xff);
+        assert!(flags.contains(ShutdownFlags::RECEIVE));
+        assert!(flags.contains(ShutdownFlags::SEND));
+        assert_eq!(flags.bits(), 0xff);
     }
 }

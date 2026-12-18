@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-use std::mem::size_of;
+use std::{convert::TryFrom, mem::size_of};
 
 use netlink_packet_core::{
     append_u32, parse_string, parse_u32, parse_u8, DecodeError, DefaultNla,
-    EmitWriter, Emitable, ErrorContext, NlaBuffer, Parseable,
+    EmitWriter, Emitable, EncodeErrorKind, ErrorContext, IpProtocol, NlaBuffer,
+    Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::constants::*;
+use crate::{
+    constants::*,
+    types::{ShutdownFlags, SocketState},
+};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(
@@ -280,10 +284,10 @@ pub enum Nla {
     Tc(u8),
     /// The memory information of the socket
     MemInfo(MemInfo),
-    /// Shutown state: one of [`SHUT_RD`], [`SHUT_WR`] or [`SHUT_RDWR`]
-    Shutdown(u8),
-    /// The protocol
-    Protocol(u8),
+    /// Shutdown state reported by `sk_shutdown`.
+    Shutdown(ShutdownFlags),
+    /// The transport protocol.
+    Protocol(IpProtocol),
     /// Whether the socket is IPv6 only
     SkV6Only(bool),
     /// The mark of the socket.
@@ -325,7 +329,21 @@ impl netlink_packet_core::Nla for Nla {
                 append_bytes(out, s.as_bytes());
                 out.push(0);
             }
-            Tos(b) | Tc(b) | Shutdown(b) | Protocol(b) => out.push(b),
+            Tos(b) | Tc(b) => out.push(b),
+            Shutdown(flags) => out.push(flags.bits()),
+            Protocol(protocol) => {
+                let value = u8::try_from(protocol).map_err(|_| {
+                    EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        format!(
+                            "protocol {} cannot be encoded in \
+                             INET_DIAG_PROTOCOL",
+                            i32::from(protocol)
+                        ),
+                    )
+                })?;
+                out.push(value);
+            }
             SkV6Only(value) => out.push(value.into()),
             MemInfo(ref value) => value.emit_nested(out)?,
             Mark(value) | ClassId(value) => append_u32(out, value),
@@ -364,13 +382,16 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
                 let err = "invalid INET_DIAG_SKMEMINFO value";
                 Self::MemInfo(MemInfo::parse(payload).context(err)?)
             }
-            INET_DIAG_SHUTDOWN => Self::Shutdown(
-                parse_u8(payload)
-                    .context("invalid INET_DIAG_SHUTDOWN value")?,
-            ),
+            INET_DIAG_SHUTDOWN => {
+                Self::Shutdown(ShutdownFlags::from_bits_retain(
+                    parse_u8(payload)
+                        .context("invalid INET_DIAG_SHUTDOWN value")?,
+                ))
+            }
             INET_DIAG_PROTOCOL => Self::Protocol(
                 parse_u8(payload)
-                    .context("invalid INET_DIAG_PROTOCOL value")?,
+                    .context("invalid INET_DIAG_PROTOCOL value")?
+                    .into(),
             ),
             INET_DIAG_SKV6ONLY => Self::SkV6Only(
                 parse_u8(payload)
@@ -500,7 +521,7 @@ pub struct TcpInfo {
     /// `TCP_SYN_SENT`, `TP_SYN_RECV`, `TCP_FIN_WAIT1`,
     /// `TCP_FIN_WAIT2` `TCP_TIME_WAIT`, `TCP_CLOSE`,
     /// `TCP_CLOSE_WAIT`, `TCP_LAST_ACK` `TCP_LISTEN`, `TCP_CLOSING`.
-    pub state: u8,
+    pub state: SocketState,
     /// Congestion algorithm state: one of `TCP_CA_OPEN`,
     /// `TCP_CA_DISORDER`, `TCP_CA_CWR`, `TCP_CA_RECOVERY`,
     /// `TCP_CA_LOSS`
@@ -620,7 +641,7 @@ impl TcpInfo {
                 )
             })?;
         Ok(Self {
-            state: raw.state,
+            state: SocketState::from(raw.state),
             ca_state: raw.congestion_avoidance_state,
             retransmits: raw.retransmits,
             probes: raw.probes,
@@ -682,7 +703,7 @@ impl TcpInfo {
 impl From<&TcpInfo> for TcpInfoBuffer {
     fn from(value: &TcpInfo) -> Self {
         Self {
-            state: value.state,
+            state: value.state.into(),
             congestion_avoidance_state: value.ca_state,
             retransmits: value.retransmits,
             probes: value.probes,

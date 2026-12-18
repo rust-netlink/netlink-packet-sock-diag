@@ -11,7 +11,8 @@ pub use self::{
     response::{InetResponse, InetResponseHeader, Timer},
     socket_id::{SocketCookie, SocketId, SocketIdV4, SocketIdV6, NO_COOKIE},
 };
-pub use crate::types::AddressFamily;
+pub use crate::types::{AddressFamily, ShutdownFlags, SocketState};
+pub use netlink_packet_core::IpProtocol;
 
 #[cfg(all(test, not(target_endian = "big")))]
 mod tests;

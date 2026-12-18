@@ -168,6 +168,11 @@ pub const TCP_LISTEN: u8 = 10;
 /// (both server and client) represents waiting for a connection termination
 /// request acknowledgment from the remote TCP.
 pub const TCP_CLOSING: u8 = 11;
+/// A state used internally for a received connection request.
+pub const TCP_NEW_SYN_RECV: u8 = 12;
+/// Pseudo-state for an inet socket that is bound but not yet connected or
+/// listening.
+pub const TCP_BOUND_INACTIVE: u8 = 13;
 
 /// The attribute reported in answer to this request is
 /// `UNIX_DIAG_NAME`. The payload associated with this attribute is
