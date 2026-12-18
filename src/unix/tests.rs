@@ -151,6 +151,15 @@ fn emit_established() {
 }
 
 #[test]
+fn connected_socket_uses_second_rqlen_word_for_send_queue() {
+    let mut response = (*ESTABLISHED).clone();
+    response.nlas = smallvec![Nla::ReceiveQueueLength(17, 29)];
+
+    assert_eq!(response.receive_queue_size(), Some(17));
+    assert_eq!(response.send_queue_size(), Some(29));
+}
+
+#[test]
 fn emit_socket_info() {
     let mut buf = Vec::new();
     SOCKET_INFO.emit(&mut buf).unwrap();
