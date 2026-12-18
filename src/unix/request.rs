@@ -6,7 +6,20 @@ use bitflags::bitflags;
 use netlink_packet_core::{DecodeError, EmitWriter, Emitable, Parseable};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::{constants::*, types::SocketCookie};
+use crate::types::SocketCookie;
+
+const AF_UNIX: u8 = libc::AF_UNIX as u8;
+
+const TCP_ESTABLISHED: u8 = 1;
+const TCP_LISTEN: u8 = 10;
+
+const UDIAG_SHOW_NAME: u32 = 1;
+const UDIAG_SHOW_VFS: u32 = 1 << 1;
+const UDIAG_SHOW_PEER: u32 = 1 << 2;
+const UDIAG_SHOW_ICONS: u32 = 1 << 3;
+const UDIAG_SHOW_RQLEN: u32 = 1 << 4;
+const UDIAG_SHOW_MEMINFO: u32 = 1 << 5;
+const UDIAG_SHOW_UID: u32 = 1 << 6;
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(

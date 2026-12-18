@@ -132,15 +132,10 @@ request bytes can otherwise be rejected or decoded as the wrong message
 kind:
 
 ```rust
-use netlink_packet_core::{NLM_F_DUMP, NLM_F_REQUEST};
-use netlink_packet_sock_diag::{
-    SockDiagMessage, SockDiagParseContext, SOCK_DIAG_BY_FAMILY,
-};
+use netlink_packet_sock_diag::{SockDiagMessage, SockDiagParseContext};
 
-let context = SockDiagParseContext::from_flags(
-    SOCK_DIAG_BY_FAMILY,
-    NLM_F_REQUEST | NLM_F_DUMP,
-);
+// `header` is the netlink header that accompanied `payload`.
+let context = SockDiagParseContext::from_header(&header);
 let message = SockDiagMessage::parse_with_context(payload, context)?;
 ```
 
@@ -152,7 +147,7 @@ dedicated decoder, parsing succeeds with the raw bytes in
 ## Full `TcpInfo` parsing
 
 `inet::TcpInfo` models the complete current Linux UAPI `struct tcp_info`
-(`TCP_INFO_CURRENT_LEN`, 280 bytes), following the versioned-stats model
+(280 bytes), following the versioned-stats model
 used by `netlink-packet-route`:
 
 - A payload shorter than the current layout, such as the historical

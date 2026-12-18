@@ -8,7 +8,6 @@ use netlink_packet_core::{
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
-    constants::*,
     types::{ShutdownFlags, SocketCookie, SocketKind, SocketState},
     unix::attributes::{
         MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
@@ -17,6 +16,8 @@ use crate::{
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
+const AF_UNIX: u8 = libc::AF_UNIX as u8;
 const UNIX_RESPONSE_HEADER_LEN: usize = size_of::<UnixResponseBuffer>();
 
 #[derive(

@@ -11,10 +11,10 @@ use netlink_packet_core::{
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::{
-    constants::*,
-    types::{AddressFamily, SocketCookie},
-};
+use crate::types::{AddressFamily, SocketCookie};
+
+const AF_INET: u8 = libc::AF_INET as u8;
+const AF_INET6: u8 = libc::AF_INET6 as u8;
 
 #[derive(
     Debug,

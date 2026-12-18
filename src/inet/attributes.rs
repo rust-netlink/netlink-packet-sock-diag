@@ -11,12 +11,39 @@ use netlink_packet_core::{
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
-    constants::*,
     inet::tcp_info::TcpInfo,
     types::{NlaFlags, ShutdownFlags},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
+const INET_DIAG_NONE: u16 = 0;
+const INET_DIAG_MEMINFO: u16 = 1;
+const INET_DIAG_INFO: u16 = 2;
+const INET_DIAG_CONG: u16 = 4;
+const INET_DIAG_TOS: u16 = 5;
+const INET_DIAG_TCLASS: u16 = 6;
+const INET_DIAG_SKMEMINFO: u16 = 7;
+const INET_DIAG_SHUTDOWN: u16 = 8;
+const INET_DIAG_PROTOCOL: u16 = 10;
+const INET_DIAG_SKV6ONLY: u16 = 11;
+const INET_DIAG_MARK: u16 = 15;
+const INET_DIAG_CLASS_ID: u16 = 17;
+const INET_DIAG_ULP_INFO: u16 = 19;
+const INET_DIAG_SK_BPF_STORAGES: u16 = 20;
+const INET_DIAG_CGROUP_ID: u16 = 21;
+const INET_DIAG_SOCKOPT: u16 = 22;
+
+const INET_ULP_INFO_UNSPEC: u16 = 0;
+const INET_ULP_INFO_NAME: u16 = 1;
+const INET_ULP_INFO_TLS: u16 = 2;
+const INET_ULP_INFO_MPTCP: u16 = 3;
+
+const SK_DIAG_BPF_STORAGE_REP_NONE: u16 = 0;
+const SK_DIAG_BPF_STORAGE: u16 = 1;
+const SK_DIAG_BPF_STORAGE_PAD: u16 = 1;
+const SK_DIAG_BPF_STORAGE_MAP_ID: u16 = 2;
+const SK_DIAG_BPF_STORAGE_MAP_VALUE: u16 = 3;
 
 const TCP_CA_NAME_MAX_WITH_NUL: usize = 16;
 const TCP_ULP_NAME_MAX_WITH_NUL: usize = 16;
@@ -1312,9 +1339,8 @@ mod tests {
     use super::{
         InetDiagAttribute, InetDiagAttributeValue,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
-        InetDiagSocketOptions,
+        InetDiagSocketOptions, INET_DIAG_SOCKOPT,
     };
-    use crate::constants::*;
     use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
 
     #[test]

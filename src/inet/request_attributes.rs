@@ -6,7 +6,15 @@ use netlink_packet_core::{
     NlaBuffer, NlasIterator, Parseable,
 };
 
-use crate::{constants::*, types::NlaFlags};
+use crate::types::NlaFlags;
+
+const INET_DIAG_REQ_NONE: u16 = 0;
+const INET_DIAG_REQ_BYTECODE: u16 = 1;
+const INET_DIAG_REQ_SK_BPF_STORAGES: u16 = 2;
+const INET_DIAG_REQ_PROTOCOL: u16 = 3;
+
+const SK_DIAG_BPF_STORAGE_REQ_NONE: u16 = 0;
+const SK_DIAG_BPF_STORAGE_REQ_MAP_FD: u16 = 1;
 
 /// An inet sock-diag request attribute with its NLA type-word flags.
 #[derive(Debug, PartialEq, Eq, Clone)]
