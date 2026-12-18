@@ -444,6 +444,60 @@ impl Emitable for InetDiagSocketOptions {
     }
 }
 
+/// Raw value of the `INET_DIAG_SKV6ONLY` attribute.
+///
+/// Linux emits a byte that is zero when the socket accepts IPv4-mapped IPv6
+/// connections and nonzero when `IPV6_V6ONLY` is enabled. Keeping the raw
+/// byte preserves any unknown value emitted by a future kernel.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+#[non_exhaustive]
+pub struct InetDiagSkV6Only(u8);
+
+impl InetDiagSkV6Only {
+    /// The socket accepts IPv4-mapped IPv6 connections.
+    pub const DISABLED: Self = Self(0);
+
+    /// The socket is restricted to IPv6.
+    pub const ENABLED: Self = Self(1);
+
+    /// Construct from the exact wire byte.
+    pub const fn new(raw: u8) -> Self {
+        Self(raw)
+    }
+
+    /// Return the exact wire byte.
+    pub const fn as_u8(self) -> u8 {
+        self.0
+    }
+
+    /// Return whether the socket is configured as IPv6-only.
+    pub const fn is_v6_only(self) -> bool {
+        self.0 != 0
+    }
+}
+
+impl From<bool> for InetDiagSkV6Only {
+    fn from(enabled: bool) -> Self {
+        if enabled {
+            Self::ENABLED
+        } else {
+            Self::DISABLED
+        }
+    }
+}
+
+impl From<u8> for InetDiagSkV6Only {
+    fn from(raw: u8) -> Self {
+        Self::new(raw)
+    }
+}
+
+impl From<InetDiagSkV6Only> for u8 {
+    fn from(value: InetDiagSkV6Only) -> Self {
+        value.as_u8()
+    }
+}
+
 /// A raw nested TLS information payload inside `INET_DIAG_ULP_INFO`.
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
 #[non_exhaustive]
@@ -1059,8 +1113,8 @@ pub enum InetDiagAttributeValue {
     Shutdown(ShutdownFlags),
     /// The transport protocol.
     Protocol(IpProtocol),
-    /// Whether the socket is IPv6 only
-    SkV6Only(bool),
+    /// Whether the socket is IPv6 only, preserving the exact wire byte.
+    SkV6Only(InetDiagSkV6Only),
     /// The mark of the socket.
     Mark(u32),
     /// The class ID of the socket.
@@ -1145,7 +1199,7 @@ impl InetDiagAttributeValue {
                 })?;
                 out.push(value);
             }
-            SkV6Only(value) => out.push((*value).into()),
+            SkV6Only(value) => out.push(value.as_u8()),
             MemInfo(value) => value.emit_nested(out)?,
             Mark(value) | ClassId(value) => append_u32(out, *value),
             UlpInfo(value) => value.emit_nested(out)?,
@@ -1196,11 +1250,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                     .context("invalid INET_DIAG_PROTOCOL value")?
                     .into(),
             ),
-            INET_DIAG_SKV6ONLY => Self::SkV6Only(
+            INET_DIAG_SKV6ONLY => Self::SkV6Only(InetDiagSkV6Only::new(
                 parse_u8(payload)
-                    .context("invalid INET_DIAG_SKV6ONLY value")?
-                    != 0,
-            ),
+                    .context("invalid INET_DIAG_SKV6ONLY value")?,
+            )),
             INET_DIAG_MARK => Self::Mark(
                 parse_u32(payload).context("invalid INET_DIAG_MARK value")?,
             ),
