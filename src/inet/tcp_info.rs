@@ -101,6 +101,9 @@ bitflags! {
 
 /// The packed four-bit window-scale values in `tcpi_snd_wscale` and
 /// `tcpi_rcv_wscale`.
+///
+/// The nibble order follows the target C ABI. [`Self::from_wire`] and
+/// [`Self::as_wire`] always retain the exact byte emitted by the kernel.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
 #[non_exhaustive]
 pub struct TcpWindowScale {
@@ -113,7 +116,12 @@ impl TcpWindowScale {
         if send > 0x0f || receive > 0x0f {
             None
         } else {
-            Some(Self::from_wire((send << 4) | receive))
+            let raw = if cfg!(target_endian = "big") {
+                (send << 4) | receive
+            } else {
+                send | (receive << 4)
+            };
+            Some(Self::from_wire(raw))
         }
     }
 
@@ -129,17 +137,28 @@ impl TcpWindowScale {
 
     /// Return the sender window scale.
     pub const fn send(self) -> u8 {
-        self.raw >> 4
+        if cfg!(target_endian = "big") {
+            self.raw >> 4
+        } else {
+            self.raw & 0x0f
+        }
     }
 
     /// Return the receiver window scale.
     pub const fn receive(self) -> u8 {
-        self.raw & 0x0f
+        if cfg!(target_endian = "big") {
+            self.raw & 0x0f
+        } else {
+            self.raw >> 4
+        }
     }
 }
 
 /// Packed `tcpi_delivery_rate_app_limited` and
 /// `tcpi_fastopen_client_fail` bits.
+///
+/// Bit positions follow the target C ABI, while [`Self::as_wire`] retains
+/// the exact kernel byte.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
 #[non_exhaustive]
 pub struct TcpDeliveryRateFlags {
@@ -159,21 +178,36 @@ impl TcpDeliveryRateFlags {
 
     /// Return whether goodput was measured while application-limited.
     pub const fn app_limited(self) -> bool {
-        self.raw & 0x01 != 0
+        if cfg!(target_endian = "big") {
+            self.raw & 0x80 != 0
+        } else {
+            self.raw & 0x01 != 0
+        }
     }
 
     /// Return the two-bit Fast Open client failure reason.
     pub const fn fastopen_client_fail(self) -> u8 {
-        (self.raw >> 1) & 0x03
+        if cfg!(target_endian = "big") {
+            (self.raw >> 5) & 0x03
+        } else {
+            (self.raw >> 1) & 0x03
+        }
     }
 
     /// Return bits reserved by the current UAPI.
     pub const fn reserved_bits(self) -> u8 {
-        self.raw & 0xf8
+        if cfg!(target_endian = "big") {
+            self.raw & 0x1f
+        } else {
+            self.raw & 0xf8
+        }
     }
 }
 
 /// Packed ECN and Accurate ECN fields at the end of current `tcp_info`.
+///
+/// Bit positions follow the target C ABI, while [`Self::as_wire`] retains
+/// the exact kernel word.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
 #[non_exhaustive]
 pub struct TcpEcnOptions {
@@ -193,22 +227,38 @@ impl TcpEcnOptions {
 
     /// Return the two-bit ECN mode.
     pub const fn ecn_mode(self) -> u8 {
-        (self.raw & 0x03) as u8
+        if cfg!(target_endian = "big") {
+            ((self.raw >> 30) & 0x03) as u8
+        } else {
+            (self.raw & 0x03) as u8
+        }
     }
 
     /// Return the two-bit Accurate ECN option-seen state.
     pub const fn accecn_opt_seen(self) -> u8 {
-        ((self.raw >> 2) & 0x03) as u8
+        if cfg!(target_endian = "big") {
+            ((self.raw >> 28) & 0x03) as u8
+        } else {
+            ((self.raw >> 2) & 0x03) as u8
+        }
     }
 
     /// Return the four-bit Accurate ECN failure mode.
     pub const fn accecn_fail_mode(self) -> u8 {
-        ((self.raw >> 4) & 0x0f) as u8
+        if cfg!(target_endian = "big") {
+            ((self.raw >> 24) & 0x0f) as u8
+        } else {
+            ((self.raw >> 4) & 0x0f) as u8
+        }
     }
 
     /// Return the remaining 24 option bits.
     pub const fn options2(self) -> u32 {
-        self.raw >> 8
+        if cfg!(target_endian = "big") {
+            self.raw & 0x00ff_ffff
+        } else {
+            self.raw >> 8
+        }
     }
 }
 
@@ -634,17 +684,40 @@ mod tests {
 
     #[test]
     fn packed_fields_preserve_all_bits() {
-        let scale = TcpWindowScale::from_wire(0xaf);
-        assert_eq!(scale.send(), 10);
-        assert_eq!(scale.receive(), 15);
+        let scale_wire = if cfg!(target_endian = "big") {
+            0x70
+        } else {
+            0x07
+        };
+        let scale = TcpWindowScale::from_wire(scale_wire);
+        assert_eq!(scale.send(), 7);
+        assert_eq!(scale.receive(), 0);
+        assert_eq!(TcpWindowScale::new(7, 0).unwrap().as_wire(), scale_wire);
         assert_eq!(TcpWindowScale::new(10, 16), None);
 
-        let rate = TcpDeliveryRateFlags::from_wire(0xfd);
+        let rate_wire = if cfg!(target_endian = "big") {
+            0xdf
+        } else {
+            0xfd
+        };
+        let rate = TcpDeliveryRateFlags::from_wire(rate_wire);
         assert!(rate.app_limited());
         assert_eq!(rate.fastopen_client_fail(), 2);
-        assert_eq!(rate.reserved_bits(), 0xf8);
+        assert_eq!(
+            rate.reserved_bits(),
+            if cfg!(target_endian = "big") {
+                0x1f
+            } else {
+                0xf8
+            }
+        );
 
-        let ecn = TcpEcnOptions::from_wire(0x1234_567b);
+        let ecn_wire = if cfg!(target_endian = "big") {
+            0xe712_3456
+        } else {
+            0x1234_567b
+        };
+        let ecn = TcpEcnOptions::from_wire(ecn_wire);
         assert_eq!(ecn.ecn_mode(), 3);
         assert_eq!(ecn.accecn_opt_seen(), 2);
         assert_eq!(ecn.accecn_fail_mode(), 7);
