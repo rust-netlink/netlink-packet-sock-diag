@@ -11,7 +11,8 @@ use crate::{
     constants::*,
     types::{ShutdownFlags, SocketCookie, SocketKind, SocketState},
     unix::attributes::{
-        MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName, Vfs,
+        MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
+        UnixDiagRqLen, Vfs,
     },
 };
 
@@ -218,7 +219,8 @@ impl UnixResponse {
         })
     }
 
-    /// Return both raw `UNIX_DIAG_RQLEN` words.
+    /// Return the pending connection inode list reported by
+    /// `UNIX_DIAG_ICONS`.
     pub fn pending_connections(&self) -> Option<&[u32]> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::PendingConnections(connections) =
@@ -276,12 +278,12 @@ impl UnixResponse {
         })
     }
 
-    fn receive_queue_length(&self) -> Option<(u32, u32)> {
+    fn receive_queue_length(&self) -> Option<UnixDiagRqLen> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttributeValue::ReceiveQueueLength(x, y) =
+            if let UnixDiagAttributeValue::ReceiveQueueLength(value) =
                 &attribute.value
             {
-                Some((*x, *y))
+                Some(*value)
             } else {
                 None
             }
@@ -292,7 +294,7 @@ impl UnixResponse {
     /// the number of pending connections.
     pub fn number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
-            self.receive_queue_length().map(|(n, _)| n)
+            self.receive_queue_length().map(|rqlen| rqlen.receive_queue)
         } else {
             None
         }
@@ -302,7 +304,7 @@ impl UnixResponse {
     /// the `listen(2)` backlog limit.
     pub fn max_number_of_pending_connections(&self) -> Option<u32> {
         if self.header.state == SocketState::Listen {
-            self.receive_queue_length().map(|(_, n)| n)
+            self.receive_queue_length().map(|rqlen| rqlen.send_queue)
         } else {
             None
         }
@@ -314,7 +316,7 @@ impl UnixResponse {
         if self.header.state == SocketState::Listen {
             None
         } else {
-            self.receive_queue_length().map(|(n, _)| n)
+            self.receive_queue_length().map(|rqlen| rqlen.receive_queue)
         }
     }
 
@@ -324,7 +326,7 @@ impl UnixResponse {
         if self.header.state == SocketState::Listen {
             None
         } else {
-            self.receive_queue_length().map(|(_, n)| n)
+            self.receive_queue_length().map(|rqlen| rqlen.send_queue)
         }
     }
 

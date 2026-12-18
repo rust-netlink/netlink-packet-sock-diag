@@ -10,7 +10,7 @@ use crate::{
     unix::{
         attributes::{
             MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
-            Vfs,
+            UnixDiagRqLen, Vfs,
         },
         ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
         UnixRequest, UnixResponse, UnixResponseHeader,
@@ -53,7 +53,10 @@ lazy_static! {
                 "/tmp/.ICE-unix/1151".into()
             ))
             .into(),
-            UnixDiagAttributeValue::ReceiveQueueLength(0, 128).into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
+                0, 128,
+            ))
+            .into(),
             UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
@@ -135,7 +138,10 @@ lazy_static! {
             ))
             .into(),
             UnixDiagAttributeValue::Peer(31062).into(),
-            UnixDiagAttributeValue::ReceiveQueueLength(0, 0).into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
+                0, 0,
+            ))
+            .into(),
             UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
@@ -190,10 +196,31 @@ fn emit_established() {
 fn connected_socket_uses_second_rqlen_word_for_send_queue() {
     let mut response = (*ESTABLISHED).clone();
     response.attributes =
-        vec![UnixDiagAttributeValue::ReceiveQueueLength(17, 29).into()];
+        vec![
+            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
+                17, 29,
+            ))
+            .into(),
+        ];
 
     assert_eq!(response.receive_queue_size(), Some(17));
     assert_eq!(response.send_queue_size(), Some(29));
+}
+
+#[test]
+fn unix_rqlen_round_trips_named_uapi_words() {
+    let value = UnixDiagRqLen::new(0x1234_5678, 0x9abc_def0);
+    let mut expected = 0x1234_5678_u32.to_ne_bytes().to_vec();
+    expected.extend_from_slice(&0x9abc_def0_u32.to_ne_bytes());
+
+    let mut emitted = Vec::new();
+    value.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, expected);
+    assert_eq!(UnixDiagRqLen::parse(&emitted).unwrap(), value);
+
+    for len in [0, 4, 7, 9, 12] {
+        assert!(UnixDiagRqLen::parse(&vec![0; len]).is_err());
+    }
 }
 
 #[test]
@@ -326,7 +353,10 @@ lazy_static! {
                 "1c1440c5f5e2a52e/bus/systemd/\0/bus-api-user".into()
             ))
             .into(),
-            UnixDiagAttributeValue::ReceiveQueueLength(0, 128).into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
+                0, 128,
+            ))
+            .into(),
             UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
