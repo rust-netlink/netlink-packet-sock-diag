@@ -213,7 +213,12 @@ impl UnixResponse {
     }
 
     pub fn max_datagram_size(&self) -> Option<u32> {
-        self.mem_info().map(|mem_info| mem_info.max_datagram_size)
+        const UNIX_DATAGRAM_OVERHEAD: u32 = 32;
+        self.mem_info().map(|mem_info| {
+            mem_info
+                .max_datagram_size
+                .saturating_sub(UNIX_DATAGRAM_OVERHEAD)
+        })
     }
 
     pub fn memory_used_for_outgoing_data(&self) -> Option<u32> {
