@@ -93,6 +93,7 @@ bitflags! {
         const ICONS = UDIAG_SHOW_ICONS;
         const RQLEN = UDIAG_SHOW_RQLEN;
         const MEMINFO = UDIAG_SHOW_MEMINFO;
+        const UID = UDIAG_SHOW_UID;
     }
 }
 

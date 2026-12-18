@@ -195,6 +195,45 @@ fn parse_socket_info_preserves_unknown_flag_bits() {
     assert_eq!(&buf[..], &payload[..]);
 }
 
+#[test]
+#[cfg(not(target_endian = "big"))]
+fn parse_uid_request_from_nlmon_capture() {
+    // nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
+    // (netlink header removed).
+    let payload = vec![
+        0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xb8, 0x1d, 0x03, 0x00,
+        0x40, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    ];
+
+    let parsed = UnixRequest::parse(&payload).unwrap();
+    assert_eq!(parsed.state_flags.bits(), 0xffff_ffff);
+    assert_eq!(parsed.show_flags, ShowFlags::UID);
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(buf, payload);
+}
+
+#[test]
+#[cfg(not(target_endian = "big"))]
+fn parse_uid_response_from_nlmon_capture() {
+    // nlmon capture on Linux 7.3.9 of the kernel reply to the request above
+    // (netlink header removed).
+    let payload = vec![
+        0x01, 0x02, 0x07, 0x00, 0xb8, 0x1d, 0x03, 0x00, 0x0d, 0x80, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x08, 0x00, 0x07, 0x00, 0xe8, 0x03, 0x00, 0x00,
+    ];
+
+    let parsed = UnixResponse::parse(&payload).unwrap();
+    assert_eq!(parsed.uid(), Some(1000));
+    assert_eq!(parsed.shutdown_state(), Some(0));
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(buf, payload);
+}
+
 lazy_static! {
     static ref ABSTRACT_ADDRESS: UnixResponse = UnixResponse {
         header: UnixResponseHeader {
