@@ -263,6 +263,14 @@ impl SocketId {
             Self::V6(socket) => socket.destination_port,
         }
     }
+
+    /// Return the bound interface index.
+    pub const fn interface_id(&self) -> u32 {
+        match self {
+            Self::V4(socket) => socket.interface_id,
+            Self::V6(socket) => socket.interface_id,
+        }
+    }
 }
 
 impl ParseableParametrized<[u8], u8> for SocketId {
