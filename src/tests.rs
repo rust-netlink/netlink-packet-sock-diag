@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{ffi::OsStr, net::IpAddr, time::Duration};
+use std::{ffi::OsStr, time::Duration};
 
 use netlink_packet_core::{
     Emitable, NetlinkDeserializable, NetlinkHeader, NLM_F_DUMP,
@@ -10,14 +10,14 @@ use netlink_packet_core::{
 use crate::{
     constants::*,
     inet::{
-        nlas::Nla as InetNla, InetRequest, InetResponse, InetResponseHeader,
-        Timer,
+        nlas::Nla as InetNla, InetResponse, InetResponseHeader, SocketCookie,
+        SocketId, SocketIdV6, Timer,
     },
     unix::{
         nlas::{Nla as UnixNla, UnixDiagName},
         UnixResponseHeader,
     },
-    SockDiagMessage,
+    AddressFamily, SockDiagMessage,
 };
 
 fn netlink_header(message_type: u16, flags: u16) -> NetlinkHeader {
@@ -54,18 +54,12 @@ fn inet_request_from_nlmon_capture_round_trips() {
         netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
     let message = assert_round_trip(INET_REQUEST, &header);
 
-    let SockDiagMessage::InetRequest(InetRequest {
-        family,
-        protocol,
-        states,
-        ..
-    }) = message
-    else {
+    let SockDiagMessage::InetRequest(request) = &message else {
         panic!("expected an INET request");
     };
-    assert_eq!(family, AF_INET);
-    assert_eq!(protocol, IPPROTO_TCP);
-    assert_eq!(states.bits(), 0x3fff);
+    assert_eq!(request.family(), AddressFamily::Inet);
+    assert_eq!(request.protocol, IPPROTO_TCP);
+    assert_eq!(request.states.bits(), 0x3fff);
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply to `ss -tanp` for a
@@ -94,17 +88,16 @@ fn inet6_response_from_nlmon_capture_round_trips() {
     assert_eq!(
         header,
         InetResponseHeader {
-            family: AF_INET6,
             state: TCP_LISTEN,
             timer: None,
-            socket_id: crate::inet::SocketId {
+            socket_id: SocketId::V6(SocketIdV6 {
                 source_port: 43210,
                 destination_port: 0,
-                source_address: "::1".parse::<IpAddr>().unwrap(),
-                destination_address: "::".parse::<IpAddr>().unwrap(),
+                source_address: "::1".parse().unwrap(),
+                destination_address: "::".parse().unwrap(),
                 interface_id: 0,
-                cookie: [0x13, 0xc0, 0, 0, 0, 0, 0, 0],
-            },
+                cookie: SocketCookie::new([0x13, 0xc0, 0, 0, 0, 0, 0, 0,]),
+            }),
             recv_queue: 0,
             send_queue: 4,
             uid: 1000,
@@ -119,6 +112,27 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             .count(),
         2
     );
+}
+
+#[test]
+fn captured_inet6_socket_id_builds_via_exact_constructor() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let SockDiagMessage::InetResponse(response) =
+        assert_round_trip(INET6_LISTENER_RESPONSE, &header)
+    else {
+        panic!("expected an INET response");
+    };
+
+    let socket_id = SocketId::v6_exact(SocketIdV6::exact(
+        43210,
+        0,
+        "::1".parse().unwrap(),
+        "::".parse().unwrap(),
+        0,
+        SocketCookie::new([0x13, 0xc0, 0, 0, 0, 0, 0, 0]),
+    ));
+    assert_eq!(response.header.socket_id, socket_id);
+    assert_eq!(response.header.family(), AddressFamily::Inet6);
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel's TIME_WAIT reply for the
@@ -148,8 +162,8 @@ fn timewait_response_from_nlmon_capture_round_trips() {
             expires: Duration::from_millis(0xe9ff),
         })
     );
-    assert_eq!(response.header.socket_id.source_port, 43221);
-    assert_eq!(response.header.socket_id.destination_port, 43220);
+    assert_eq!(response.header.socket_id.source_port(), 43221);
+    assert_eq!(response.header.socket_id.destination_port(), 43220);
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply for the controlled

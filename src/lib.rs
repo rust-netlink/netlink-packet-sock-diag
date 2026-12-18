@@ -3,6 +3,7 @@
 pub mod constants;
 pub mod inet;
 pub mod message;
+pub mod types;
 pub mod unix;
 
 #[cfg(all(test, not(target_endian = "big")))]
@@ -42,4 +43,5 @@ pub use self::{
         UNIX_DIAG_RQLEN, UNIX_DIAG_SHUTDOWN, UNIX_DIAG_UID, UNIX_DIAG_VFS,
     },
     message::{SockDiagDestroy, SockDiagMessage},
+    types::AddressFamily,
 };

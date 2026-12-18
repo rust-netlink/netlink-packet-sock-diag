@@ -12,6 +12,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     constants::*,
     inet::{socket_id::SocketIdBuffer, SocketId},
+    types::AddressFamily,
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -39,8 +40,6 @@ pub(crate) struct InetRequestBuffer {
 /// A request for Ipv4 and Ipv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InetRequest {
-    /// The address family, either `AF_INET` or `AF_INET6`
-    pub family: u8,
     /// The IP protocol. This field should be set to one of the
     /// `IPPROTO_*` constants
     pub protocol: u8,
@@ -57,6 +56,13 @@ pub struct InetRequest {
     /// Unlike UNIX domain sockets, IPv4 and IPv6 sockets are
     /// identified using addresses and ports.
     pub socket_id: SocketId,
+}
+
+impl InetRequest {
+    /// Return the address family encoded by [`InetRequest::socket_id`].
+    pub const fn family(&self) -> AddressFamily {
+        self.socket_id.family()
+    }
 }
 
 bitflags! {
@@ -133,13 +139,21 @@ impl Parseable<[u8]> for InetRequest {
                 )
             })?;
 
+        let family = AddressFamily::from(raw.family);
+        if family != AddressFamily::Inet && family != AddressFamily::Inet6 {
+            return Err(format!(
+                "unsupported inet address family {family}: expected AF_INET \
+                 ({AF_INET}) or AF_INET6 ({AF_INET6})"
+            )
+            .into());
+        }
+
         let err = "invalid socket_id value";
         let socket_id =
             SocketId::parse_with_param(raw.socket_id.as_bytes(), raw.family)
                 .context(err)?;
 
         Ok(Self {
-            family: raw.family,
             protocol: raw.protocol,
             extensions: ExtensionFlags::from_bits_retain(raw.extensions),
             states: StateFlags::from_bits_retain(raw.states),
@@ -154,7 +168,7 @@ impl From<&InetRequest> for InetRequestBuffer {
         socket_id
             .copy_from_slice(SocketIdBuffer::from(&value.socket_id).as_bytes());
         Self {
-            family: value.family,
+            family: value.family().into(),
             protocol: value.protocol,
             extensions: value.extensions.bits(),
             pad: 0,
