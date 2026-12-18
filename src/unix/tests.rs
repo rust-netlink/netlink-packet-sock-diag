@@ -397,3 +397,36 @@ fn unix_known_attribute_preserves_nla_flags() {
         NLA_F_NESTED | NLA_F_NET_BYTEORDER
     );
 }
+
+#[test]
+fn unix_request_header_response_and_value_builders_work() {
+    let request = UnixRequest::new()
+        .with_state_flags(StateFlags::LISTEN)
+        .with_inode(5)
+        .with_show_flags(ShowFlags::NAME | ShowFlags::VFS)
+        .with_cookie([1; 8]);
+    assert_eq!(request.inode, 5);
+    assert!(request.show_flags.contains(ShowFlags::VFS));
+
+    let header = UnixResponseHeader::new(
+        SocketKind::Datagram,
+        SocketState::Established,
+        9,
+        [2; 8],
+    )
+    .with_state(SocketState::Listen)
+    .with_inode(10);
+    assert_eq!(header.kind, SocketKind::Datagram);
+    assert_eq!(header.inode, 10);
+
+    let attribute =
+        UnixDiagAttribute::new(UnixDiagAttributeValue::Vfs(Vfs::new(11, 12)))
+            .with_flags(NlaFlags::NESTED);
+    assert_eq!(attribute.flags, NlaFlags::NESTED);
+
+    let response = UnixResponse::new(header)
+        .with_attributes(vec![attribute])
+        .push_attribute(UnixDiagAttribute::default());
+    assert_eq!(response.attributes.len(), 2);
+    assert_eq!(response.vfs(), Some(&Vfs::new(11, 12)));
+}

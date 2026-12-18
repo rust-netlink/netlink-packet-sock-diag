@@ -191,6 +191,7 @@ impl NetlinkDeserializable for SockDiagMessage {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct SockDiagDestroy(SockDiagMessage);
 
 impl SockDiagDestroy {

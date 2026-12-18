@@ -37,7 +37,8 @@ pub(crate) struct LegacyMemInfoBuffer {
 /// In recent Linux kernels, this NLA is not used anymore to report
 /// AF_INET and AF_INET6 sockets memory information. See [`MemInfo`]
 /// instead.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct LegacyMemInfo {
     /// Amount of data in the receive queue.
     pub receive_queue: u32,
@@ -50,6 +51,16 @@ pub struct LegacyMemInfo {
 }
 
 impl LegacyMemInfo {
+    /// Construct memory counters with every field set to zero.
+    pub fn new(receive_queue: u32, send_queue: u32) -> Self {
+        Self {
+            receive_queue,
+            bottom_send_queue: 0,
+            cache: 0,
+            send_queue,
+        }
+    }
+
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) =
             LegacyMemInfoBuffer::ref_from_prefix(payload).map_err(|_| {
@@ -156,7 +167,8 @@ pub(crate) struct MemInfoBuffer {
 /// if some data is more urgent to transmit than other, QDisc will
 /// make sure it is sent in priority. Finally, the data is put on the
 /// device driver queue to be sent out.
-#[derive(Debug, PartialEq, Eq, Clone)]
+#[derive(Debug, PartialEq, Eq, Clone, Default)]
+#[non_exhaustive]
 pub struct MemInfo {
     /// Memory currently allocated for the socket's receive
     /// queue. This attribute is known as `sk_rmem_alloc` in the
@@ -266,6 +278,7 @@ impl Emitable for MemInfo {
 
 /// An inet sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct InetDiagAttribute {
     /// Flags from the high bits of the netlink attribute type word.
     pub flags: NlaFlags,
@@ -295,8 +308,15 @@ impl From<InetDiagAttributeValue> for InetDiagAttribute {
     }
 }
 
+impl Default for InetDiagAttribute {
+    fn default() -> Self {
+        Self::new(InetDiagAttributeValue::default())
+    }
+}
+
 /// The decoded value of an inet sock-diag attribute.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub enum InetDiagAttributeValue {
     /// The memory information of the socket. This attribute is
     /// similar to [`InetDiagAttributeValue::MemInfo`] but provides less
@@ -329,6 +349,12 @@ pub enum InetDiagAttributeValue {
     ClassId(u32),
     /// other attribute
     Other(DefaultNla),
+}
+
+impl Default for InetDiagAttributeValue {
+    fn default() -> Self {
+        Self::Other(DefaultNla::new(INET_DIAG_NONE, Vec::new()))
+    }
 }
 
 impl netlink_packet_core::Nla for InetDiagAttribute {
@@ -566,7 +592,8 @@ pub(crate) struct TcpInfoBuffer {
 // https://unix.stackexchange.com/questions/542712/detailed-output-of-ss-command
 
 #[cfg(feature = "rich_nlas")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct TcpInfo {
     /// State of the TCP connection: one of `TCP_ESTABLISHED`,
     /// `TCP_SYN_SENT`, `TP_SYN_RECV`, `TCP_FIN_WAIT1`,
