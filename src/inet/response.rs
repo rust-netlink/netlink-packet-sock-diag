@@ -84,7 +84,7 @@ pub struct InetResponseHeader {
     pub recv_queue: u32,
 
     /// For listening sockets: the backlog length. For other sockets:
-    /// the amount of memory available for sending.
+    /// the amount of data queued for sending.
     pub send_queue: u32,
 
     /// Socket owner UID.

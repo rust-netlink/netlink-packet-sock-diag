@@ -7,7 +7,7 @@ use smallvec::smallvec;
 use crate::{
     constants::*,
     unix::{
-        nlas::{Nla, UnixDiagName, Vfs},
+        nlas::{MemInfo, Nla, UnixDiagName, Vfs},
         ShowFlags, StateFlags, UnixRequest, UnixResponse, UnixResponseHeader,
     },
 };
@@ -171,6 +171,18 @@ fn vfs_fields_are_accessible() {
     assert_eq!(response.vfs(), Some(&vfs));
     assert_eq!(vfs.inode, 42);
     assert_eq!(vfs.device, 7);
+}
+
+#[test]
+fn max_datagram_size_excludes_unix_datagram_overhead() {
+    let mut response = (*ESTABLISHED).clone();
+    response.nlas = smallvec![Nla::MemInfo(MemInfo {
+        so_rcvbuf: 0,
+        max_datagram_size: 4096,
+        alloc: 0,
+    })];
+
+    assert_eq!(response.max_datagram_size(), Some(4064));
 }
 
 #[test]
