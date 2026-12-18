@@ -359,37 +359,47 @@ impl Emitable for MemInfo {
 
 bitflags! {
     /// First byte of `struct inet_diag_sockopt`.
+    ///
+    /// The UAPI declares these fields as C bitfields in declaration order.
+    /// Their bit positions therefore follow the target ABI, and unknown bits
+    /// are retained when parsing.
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
     pub struct InetDiagSocketOptionFlags: u8 {
         /// Receive errors are enabled.
-        const RECV_ERR = 1 << 0;
+        const RECV_ERR = 1 << if cfg!(target_endian = "big") { 7 } else { 0 };
         /// The socket is an inet connection socket.
-        const IS_ICSK = 1 << 1;
+        const IS_ICSK = 1 << if cfg!(target_endian = "big") { 6 } else { 1 };
         /// Freebind is enabled.
-        const FREE_BIND = 1 << 2;
+        const FREE_BIND = 1 << if cfg!(target_endian = "big") { 5 } else { 2 };
         /// IP header inclusion is enabled.
-        const HDR_INCL = 1 << 3;
+        const HDR_INCL = 1 << if cfg!(target_endian = "big") { 4 } else { 3 };
         /// Multicast loopback is enabled.
-        const MC_LOOP = 1 << 4;
+        const MC_LOOP = 1 << if cfg!(target_endian = "big") { 3 } else { 4 };
         /// Transparent socket mode is enabled.
-        const TRANSPARENT = 1 << 5;
+        const TRANSPARENT = 1 << if cfg!(target_endian = "big") { 2 } else { 5 };
         /// Multicast packets are received from all interfaces.
-        const MC_ALL = 1 << 6;
+        const MC_ALL = 1 << if cfg!(target_endian = "big") { 1 } else { 6 };
         /// Fragmentation is disabled.
-        const NODE_FRAG = 1 << 7;
+        const NODE_FRAG = 1 << if cfg!(target_endian = "big") { 0 } else { 7 };
     }
 }
 
 bitflags! {
     /// Second byte of `struct inet_diag_sockopt`.
+    ///
+    /// Like the first byte, these are target-ABI bitfields and unused bits
+    /// are preserved when parsing.
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
     pub struct InetDiagSocketExtendedOptionFlags: u8 {
         /// Binding may choose a port later.
-        const BIND_ADDRESS_NO_PORT = 1 << 0;
+        const BIND_ADDRESS_NO_PORT =
+            1 << if cfg!(target_endian = "big") { 7 } else { 0 };
         /// RFC 4884 ICMP extensions are reported.
-        const RECV_ERR_RFC4884 = 1 << 1;
+        const RECV_ERR_RFC4884 =
+            1 << if cfg!(target_endian = "big") { 6 } else { 1 };
         /// Connect is deferred to the first write.
-        const DEFER_CONNECT = 1 << 2;
+        const DEFER_CONNECT =
+            1 << if cfg!(target_endian = "big") { 5 } else { 2 };
     }
 }
 
@@ -1290,5 +1300,61 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
         let value = InetDiagAttributeValue::parse(buf)
             .context("failed to parse inet diagnostic attribute")?;
         Ok(Self { flags, value })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        InetDiagAttribute, InetDiagAttributeValue,
+        InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
+        InetDiagSocketOptions,
+    };
+    use crate::constants::*;
+    use netlink_packet_core::{Nla, NlaBuffer, Parseable};
+
+    #[test]
+    fn socket_option_bitfields_follow_target_abi_byte_order() {
+        let first = InetDiagSocketOptionFlags::RECV_ERR
+            | InetDiagSocketOptionFlags::HDR_INCL
+            | InetDiagSocketOptionFlags::MC_ALL;
+        let second = InetDiagSocketExtendedOptionFlags::BIND_ADDRESS_NO_PORT
+            | InetDiagSocketExtendedOptionFlags::DEFER_CONNECT;
+        let expected_first = if cfg!(target_endian = "big") {
+            0x92
+        } else {
+            0x49
+        };
+        let expected_second = if cfg!(target_endian = "big") {
+            0xa0
+        } else {
+            0x05
+        };
+        assert_eq!(first.bits(), expected_first);
+        assert_eq!(second.bits(), expected_second);
+
+        let mut raw = [
+            0x06,
+            0x00,
+            0x00,
+            0x00,
+            expected_first,
+            expected_second,
+            0,
+            0,
+        ];
+        raw[2..4].copy_from_slice(&INET_DIAG_SOCKOPT.to_ne_bytes());
+        let attribute =
+            InetDiagAttribute::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        assert_eq!(
+            attribute.value,
+            InetDiagAttributeValue::SocketOptions(InetDiagSocketOptions::new(
+                first, second
+            ))
+        );
+
+        let mut emitted = Vec::new();
+        attribute.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw);
     }
 }
