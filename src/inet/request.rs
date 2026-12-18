@@ -3,7 +3,8 @@
 use std::mem::size_of;
 
 use netlink_packet_core::{
-    DecodeError, Emitable, ErrorContext, Parseable, ParseableParametrized,
+    DecodeError, EmitWriter, Emitable, ErrorContext, Parseable,
+    ParseableParametrized,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -163,7 +164,7 @@ impl From<&InetRequest> for InetRequestBuffer {
 }
 
 impl Emitable for InetRequest {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = InetRequestBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())

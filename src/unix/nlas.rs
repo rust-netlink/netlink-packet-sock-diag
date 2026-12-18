@@ -7,8 +7,8 @@ use std::{
 };
 
 use netlink_packet_core::{
-    append_u32, parse_u32, parse_u8, DecodeError, DefaultNla, Emitable,
-    ErrorContext, NlaBuffer, Parseable,
+    append_u32, parse_u32, parse_u8, DecodeError, DefaultNla, EmitWriter,
+    Emitable, ErrorContext, NlaBuffer, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -44,7 +44,7 @@ impl<T: AsRef<[u8]>> Parseable<T> for UnixDiagName {
 }
 
 impl Emitable for UnixDiagName {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             UnixDiagName::Pathname(pathname) => {
                 append_bytes(out, pathname.as_bytes());
@@ -155,7 +155,7 @@ impl From<&Vfs> for VfsBuffer {
 }
 
 impl Emitable for Vfs {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = VfsBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
@@ -318,7 +318,7 @@ impl From<&MemInfo> for MemInfoBuffer {
 }
 
 impl Emitable for MemInfo {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = MemInfoBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
@@ -326,11 +326,11 @@ impl Emitable for MemInfo {
 }
 
 impl netlink_packet_core::Nla for Nla {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         use self::Nla::*;
         match *self {
-            Name(ref s) => s.emit(out)?,
-            Vfs(ref value) => value.emit(out)?,
+            Name(ref s) => s.emit_nested(out)?,
+            Vfs(ref value) => value.emit_nested(out)?,
             Peer(value) => append_u32(out, value),
             PendingConnections(ref values) => {
                 for v in values.iter() {
@@ -341,7 +341,7 @@ impl netlink_packet_core::Nla for Nla {
                 append_u32(out, v1);
                 append_u32(out, v2);
             }
-            MemInfo(ref value) => value.emit(out)?,
+            MemInfo(ref value) => value.emit_nested(out)?,
             Shutdown(value) => out.push(value),
             Other(ref attr) => return attr.emit_value(out),
         }
@@ -366,7 +366,7 @@ impl netlink_packet_core::Nla for Nla {
 impl<'a> Parseable<NlaBuffer<'a>> for Nla {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             UNIX_DIAG_NAME => Self::Name(
                 UnixDiagName::parse(&payload)
                     .context("invalid UNIX_DIAG_NAME value")?,

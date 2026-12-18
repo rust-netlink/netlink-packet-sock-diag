@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use netlink_packet_core::{
     append_u32, parse_string, parse_u32, parse_u8, DecodeError, DefaultNla,
-    Emitable, ErrorContext, NlaBuffer, Parseable,
+    EmitWriter, Emitable, ErrorContext, NlaBuffer, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -75,7 +75,7 @@ impl From<&LegacyMemInfo> for LegacyMemInfoBuffer {
 }
 
 impl Emitable for LegacyMemInfo {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = LegacyMemInfoBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
@@ -253,7 +253,7 @@ impl From<&MemInfo> for MemInfoBuffer {
 }
 
 impl Emitable for MemInfo {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = MemInfoBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
@@ -313,12 +313,12 @@ impl netlink_packet_core::Nla for Nla {
         }
     }
 
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         use self::Nla::*;
         match *self {
-            LegacyMemInfo(ref value) => value.emit(out)?,
+            LegacyMemInfo(ref value) => value.emit_nested(out)?,
             #[cfg(feature = "rich_nlas")]
-            TcpInfo(ref value) => value.emit(out)?,
+            TcpInfo(ref value) => value.emit_nested(out)?,
             #[cfg(not(feature = "rich_nlas"))]
             TcpInfo(ref bytes) => append_bytes(out, &bytes[..]),
             Congestion(ref s) => {
@@ -327,7 +327,7 @@ impl netlink_packet_core::Nla for Nla {
             }
             Tos(b) | Tc(b) | Shutdown(b) | Protocol(b) => out.push(b),
             SkV6Only(value) => out.push(value.into()),
-            MemInfo(ref value) => value.emit(out)?,
+            MemInfo(ref value) => value.emit_nested(out)?,
             Mark(value) | ClassId(value) => append_u32(out, value),
             Other(ref attr) => return attr.emit_value(out),
         }
@@ -338,7 +338,7 @@ impl netlink_packet_core::Nla for Nla {
 impl<'a> Parseable<NlaBuffer<'a>> for Nla {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
-        Ok(match buf.kind() {
+        Ok(match buf.kind_bare() {
             INET_DIAG_MEMINFO => {
                 let err = "invalid INET_DIAG_MEMINFO value";
                 Self::LegacyMemInfo(LegacyMemInfo::parse(payload).context(err)?)
@@ -742,7 +742,7 @@ impl From<&TcpInfo> for TcpInfoBuffer {
 
 #[cfg(feature = "rich_nlas")]
 impl Emitable for TcpInfo {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = TcpInfoBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())

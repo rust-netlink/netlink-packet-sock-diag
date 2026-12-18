@@ -5,7 +5,9 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
 };
 
-use netlink_packet_core::{DecodeError, Emitable, ParseableParametrized};
+use netlink_packet_core::{
+    DecodeError, EmitWriter, Emitable, ParseableParametrized,
+};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::constants::*;
@@ -149,7 +151,7 @@ impl From<&SocketId> for SocketIdBuffer {
 }
 
 impl Emitable for SocketId {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = SocketIdBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
