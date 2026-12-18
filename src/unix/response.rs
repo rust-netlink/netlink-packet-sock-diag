@@ -10,7 +10,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    unix::nlas::{MemInfo, Nla, UnixDiagName},
+    unix::nlas::{MemInfo, Nla, UnixDiagName, Vfs},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -130,7 +130,17 @@ impl UnixResponse {
         })
     }
 
-    fn mem_info(&self) -> Option<MemInfo> {
+    pub fn vfs(&self) -> Option<&Vfs> {
+        self.nlas.iter().find_map(|nla| {
+            if let Nla::Vfs(vfs) = nla {
+                Some(vfs)
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn mem_info(&self) -> Option<MemInfo> {
         self.nlas.iter().find_map(|nla| {
             if let Nla::MemInfo(mem_info) = nla {
                 Some(*mem_info)

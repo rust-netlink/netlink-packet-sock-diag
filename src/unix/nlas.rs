@@ -125,12 +125,12 @@ pub(crate) struct VfsBuffer {
     device: u32,
 }
 
-#[derive(Debug, Eq, PartialEq, Clone)]
+#[derive(Debug, Eq, PartialEq, Clone, Copy)]
 pub struct Vfs {
     /// Inode number
-    inode: u32,
+    pub inode: u32,
     /// Device number
-    device: u32,
+    pub device: u32,
 }
 
 impl Vfs {
