@@ -510,6 +510,10 @@ fn public_inet_request_and_response_builders_round_trip() {
         options.remains = vec![0xaa];
         options
     };
+    assert_eq!(
+        InetDiagSocketOptions::parse(&emit(&socket_options)).unwrap(),
+        socket_options
+    );
 
     let tls_info = InetUlpTlsInfo::new(vec![1, 2]);
     let mptcp_info = InetUlpMptcpInfo::new(vec![3, 4]);

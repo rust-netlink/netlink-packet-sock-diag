@@ -428,7 +428,11 @@ impl InetDiagSocketOptions {
         }
     }
 
-    fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+    /// Parse an `INET_DIAG_SOCKOPT` payload.
+    ///
+    /// The UAPI layout is two bytes. Any trailing bytes are retained in
+    /// [`InetDiagSocketOptions::remains`].
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let Some((flags, rest)) = payload.split_first() else {
             return Err(DecodeError::buffer_too_small(0, 2));
         };
@@ -1311,7 +1315,7 @@ mod tests {
         InetDiagSocketOptions,
     };
     use crate::constants::*;
-    use netlink_packet_core::{Nla, NlaBuffer, Parseable};
+    use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
 
     #[test]
     fn socket_option_bitfields_follow_target_abi_byte_order() {
@@ -1330,31 +1334,47 @@ mod tests {
         } else {
             0x05
         };
+        let unused_second = if cfg!(target_endian = "big") {
+            0x1f
+        } else {
+            0xf8
+        };
+        let wire_second = expected_second | unused_second;
         assert_eq!(first.bits(), expected_first);
         assert_eq!(second.bits(), expected_second);
 
-        let mut raw = [
-            0x06,
-            0x00,
-            0x00,
-            0x00,
-            expected_first,
-            expected_second,
-            0,
-            0,
-        ];
+        let mut raw =
+            [0x06, 0x00, 0x00, 0x00, expected_first, wire_second, 0, 0];
         raw[2..4].copy_from_slice(&INET_DIAG_SOCKOPT.to_ne_bytes());
         let attribute =
             InetDiagAttribute::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
+        let InetDiagAttributeValue::SocketOptions(options) = &attribute.value
+        else {
+            panic!("expected socket options");
+        };
+        assert_eq!(options.flags, first);
         assert_eq!(
-            attribute.value,
-            InetDiagAttributeValue::SocketOptions(InetDiagSocketOptions::new(
-                first, second
-            ))
+            options.extended_flags,
+            InetDiagSocketExtendedOptionFlags::from_bits_retain(wire_second)
         );
+        assert!(options.extended_flags.contains(second));
+        assert!(options.remains.is_empty());
 
         let mut emitted = Vec::new();
         attribute.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, raw);
+    }
+
+    #[test]
+    fn socket_options_parser_retains_remaining_bytes() {
+        let raw = [0x12, 0x03, 0xaa, 0xbb];
+        let options = InetDiagSocketOptions::parse(&raw).unwrap();
+        assert_eq!(options.flags.bits(), 0x12);
+        assert_eq!(options.extended_flags.bits(), 0x03);
+        assert_eq!(options.remains, [0xaa, 0xbb]);
+
+        let mut emitted = Vec::new();
+        options.emit(&mut emitted).unwrap();
         assert_eq!(emitted, raw);
     }
 }
