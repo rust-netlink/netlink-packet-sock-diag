@@ -9,9 +9,9 @@ use std::{
 
 use bitflags::bitflags;
 use netlink_packet_core::{
-    append_u32, append_u64, parse_u32, parse_u64, parse_u8, DecodeError,
-    DefaultNla, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
-    IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
+    append_u16, append_u32, append_u64, parse_u16, parse_u32, parse_u64,
+    parse_u8, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeErrorKind,
+    ErrorContext, IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -50,6 +50,43 @@ const INET_ULP_INFO_UNSPEC: u16 = 0;
 const INET_ULP_INFO_NAME: u16 = 1;
 const INET_ULP_INFO_TLS: u16 = 2;
 const INET_ULP_INFO_MPTCP: u16 = 3;
+
+const INET_ULP_TLS_UNSPEC: u16 = 0;
+const INET_ULP_TLS_VERSION: u16 = 1;
+const INET_ULP_TLS_CIPHER: u16 = 2;
+const INET_ULP_TLS_TXCONF: u16 = 3;
+const INET_ULP_TLS_RXCONF: u16 = 4;
+const INET_ULP_TLS_ZC_RO_TX: u16 = 5;
+const INET_ULP_TLS_RX_NO_PAD: u16 = 6;
+const INET_ULP_TLS_TX_MAX_PAYLOAD_LEN: u16 = 7;
+
+const MPTCP_SUBFLOW_ATTR_UNSPEC: u16 = 0;
+const MPTCP_SUBFLOW_ATTR_TOKEN_REM: u16 = 1;
+const MPTCP_SUBFLOW_ATTR_TOKEN_LOC: u16 = 2;
+const MPTCP_SUBFLOW_ATTR_RELWRITE_SEQ: u16 = 3;
+const MPTCP_SUBFLOW_ATTR_MAP_SEQ: u16 = 4;
+const MPTCP_SUBFLOW_ATTR_MAP_SFSEQ: u16 = 5;
+const MPTCP_SUBFLOW_ATTR_SSN_OFFSET: u16 = 6;
+const MPTCP_SUBFLOW_ATTR_MAP_DATALEN: u16 = 7;
+const MPTCP_SUBFLOW_ATTR_FLAGS: u16 = 8;
+const MPTCP_SUBFLOW_ATTR_ID_REM: u16 = 9;
+const MPTCP_SUBFLOW_ATTR_ID_LOC: u16 = 10;
+const MPTCP_SUBFLOW_ATTR_PAD: u16 = 11;
+
+const TLS_VERSION_1_2: u16 = 0x0303;
+const TLS_VERSION_1_3: u16 = 0x0304;
+const TLS_CIPHER_AES_GCM_128: u16 = 51;
+const TLS_CIPHER_AES_GCM_256: u16 = 52;
+const TLS_CIPHER_AES_CCM_128: u16 = 53;
+const TLS_CIPHER_CHACHA20_POLY1305: u16 = 54;
+const TLS_CIPHER_SM4_GCM: u16 = 55;
+const TLS_CIPHER_SM4_CCM: u16 = 56;
+const TLS_CIPHER_ARIA_GCM_128: u16 = 57;
+const TLS_CIPHER_ARIA_GCM_256: u16 = 58;
+const TLS_CONF_BASE: u16 = 1;
+const TLS_CONF_SW: u16 = 2;
+const TLS_CONF_HW: u16 = 3;
+const TLS_CONF_HW_RECORD: u16 = 4;
 
 const SK_DIAG_BPF_STORAGE_REP_NONE: u16 = 0;
 const SK_DIAG_BPF_STORAGE: u16 = 1;
@@ -1192,55 +1229,856 @@ impl From<InetDiagSkV6Only> for u8 {
     }
 }
 
-/// A raw nested TLS information payload inside `INET_DIAG_ULP_INFO`.
+/// TLS protocol version reported by `TLS_INFO_VERSION`.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum InetTlsVersion {
+    /// `TLS_1_2_VERSION` (`0x0303`).
+    Tls12,
+    /// `TLS_1_3_VERSION` (`0x0304`).
+    Tls13,
+    /// A version value not known to this crate.
+    Other(u16),
+}
+
+impl InetTlsVersion {
+    /// Convert a wire value while preserving unknown versions.
+    pub const fn from_u16(raw: u16) -> Self {
+        match raw {
+            TLS_VERSION_1_2 => Self::Tls12,
+            TLS_VERSION_1_3 => Self::Tls13,
+            value => Self::Other(value),
+        }
+    }
+
+    /// Return the exact wire value.
+    pub const fn as_u16(self) -> u16 {
+        match self {
+            Self::Tls12 => TLS_VERSION_1_2,
+            Self::Tls13 => TLS_VERSION_1_3,
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl From<u16> for InetTlsVersion {
+    fn from(raw: u16) -> Self {
+        Self::from_u16(raw)
+    }
+}
+
+impl From<InetTlsVersion> for u16 {
+    fn from(version: InetTlsVersion) -> Self {
+        version.as_u16()
+    }
+}
+
+/// TLS cipher reported by `TLS_INFO_CIPHER`.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum InetTlsCipher {
+    /// `TLS_CIPHER_AES_GCM_128`.
+    AesGcm128,
+    /// `TLS_CIPHER_AES_GCM_256`.
+    AesGcm256,
+    /// `TLS_CIPHER_AES_CCM_128`.
+    AesCcm128,
+    /// `TLS_CIPHER_CHACHA20_POLY1305`.
+    ChaCha20Poly1305,
+    /// `TLS_CIPHER_SM4_GCM`.
+    Sm4Gcm,
+    /// `TLS_CIPHER_SM4_CCM`.
+    Sm4Ccm,
+    /// `TLS_CIPHER_ARIA_GCM_128`.
+    AriaGcm128,
+    /// `TLS_CIPHER_ARIA_GCM_256`.
+    AriaGcm256,
+    /// A cipher value not known to this crate.
+    Other(u16),
+}
+
+impl InetTlsCipher {
+    /// Convert a wire value while preserving unknown ciphers.
+    pub const fn from_u16(raw: u16) -> Self {
+        match raw {
+            TLS_CIPHER_AES_GCM_128 => Self::AesGcm128,
+            TLS_CIPHER_AES_GCM_256 => Self::AesGcm256,
+            TLS_CIPHER_AES_CCM_128 => Self::AesCcm128,
+            TLS_CIPHER_CHACHA20_POLY1305 => Self::ChaCha20Poly1305,
+            TLS_CIPHER_SM4_GCM => Self::Sm4Gcm,
+            TLS_CIPHER_SM4_CCM => Self::Sm4Ccm,
+            TLS_CIPHER_ARIA_GCM_128 => Self::AriaGcm128,
+            TLS_CIPHER_ARIA_GCM_256 => Self::AriaGcm256,
+            value => Self::Other(value),
+        }
+    }
+
+    /// Return the exact wire value.
+    pub const fn as_u16(self) -> u16 {
+        match self {
+            Self::AesGcm128 => TLS_CIPHER_AES_GCM_128,
+            Self::AesGcm256 => TLS_CIPHER_AES_GCM_256,
+            Self::AesCcm128 => TLS_CIPHER_AES_CCM_128,
+            Self::ChaCha20Poly1305 => TLS_CIPHER_CHACHA20_POLY1305,
+            Self::Sm4Gcm => TLS_CIPHER_SM4_GCM,
+            Self::Sm4Ccm => TLS_CIPHER_SM4_CCM,
+            Self::AriaGcm128 => TLS_CIPHER_ARIA_GCM_128,
+            Self::AriaGcm256 => TLS_CIPHER_ARIA_GCM_256,
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl From<u16> for InetTlsCipher {
+    fn from(raw: u16) -> Self {
+        Self::from_u16(raw)
+    }
+}
+
+impl From<InetTlsCipher> for u16 {
+    fn from(cipher: InetTlsCipher) -> Self {
+        cipher.as_u16()
+    }
+}
+
+/// Directional TLS offload configuration reported by `TLS_INFO_TXCONF` or
+/// `TLS_INFO_RXCONF`.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+#[non_exhaustive]
+pub enum InetTlsConfig {
+    /// TLS is not configured in this direction.
+    #[default]
+    Unconfigured,
+    /// `TLS_CONF_BASE`.
+    Base,
+    /// `TLS_CONF_SW`.
+    Software,
+    /// `TLS_CONF_HW`.
+    Hardware,
+    /// `TLS_CONF_HW_RECORD`.
+    HardwareRecord,
+    /// A configuration value not known to this crate.
+    Other(u16),
+}
+
+impl InetTlsConfig {
+    /// Convert a wire value while preserving unknown configurations.
+    pub const fn from_u16(raw: u16) -> Self {
+        match raw {
+            0 => Self::Unconfigured,
+            TLS_CONF_BASE => Self::Base,
+            TLS_CONF_SW => Self::Software,
+            TLS_CONF_HW => Self::Hardware,
+            TLS_CONF_HW_RECORD => Self::HardwareRecord,
+            value => Self::Other(value),
+        }
+    }
+
+    /// Return the exact wire value.
+    pub const fn as_u16(self) -> u16 {
+        match self {
+            Self::Unconfigured => 0,
+            Self::Base => TLS_CONF_BASE,
+            Self::Software => TLS_CONF_SW,
+            Self::Hardware => TLS_CONF_HW,
+            Self::HardwareRecord => TLS_CONF_HW_RECORD,
+            Self::Other(value) => value,
+        }
+    }
+}
+
+impl From<u16> for InetTlsConfig {
+    fn from(raw: u16) -> Self {
+        Self::from_u16(raw)
+    }
+}
+
+impl From<InetTlsConfig> for u16 {
+    fn from(config: InetTlsConfig) -> Self {
+        config.as_u16()
+    }
+}
+
+/// Decoded value of one nested `INET_ULP_INFO_TLS` attribute.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub enum InetUlpTlsAttributeValue {
+    /// `TLS_INFO_UNSPEC` opaque payload.
+    Unspec(Vec<u8>),
+    /// `TLS_INFO_VERSION`.
+    Version(InetTlsVersion),
+    /// `TLS_INFO_CIPHER`.
+    Cipher(InetTlsCipher),
+    /// `TLS_INFO_TXCONF`.
+    TxConfig(InetTlsConfig),
+    /// `TLS_INFO_RXCONF`.
+    RxConfig(InetTlsConfig),
+    /// `TLS_INFO_ZC_RO_TX` flag, retaining any payload bytes.
+    ZeroCopyReadOnlyTx(Vec<u8>),
+    /// `TLS_INFO_RX_NO_PAD` flag, retaining any payload bytes.
+    RxNoPad(Vec<u8>),
+    /// `TLS_INFO_TX_MAX_PAYLOAD_LEN`.
+    TxMaxPayloadLength(u16),
+    /// An attribute not known to this crate.
+    Other(DefaultNla),
+}
+
+impl Default for InetUlpTlsAttributeValue {
+    fn default() -> Self {
+        Self::Unspec(Vec::new())
+    }
+}
+
+/// One nested attribute inside `INET_ULP_INFO_TLS`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetUlpTlsAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// Decoded TLS information value.
+    pub value: InetUlpTlsAttributeValue,
+}
+
+impl InetUlpTlsAttribute {
+    /// Construct a TLS attribute with no NLA flags.
+    pub const fn new(value: InetUlpTlsAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set NLA flags.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl Default for InetUlpTlsAttribute {
+    fn default() -> Self {
+        Self::new(InetUlpTlsAttributeValue::default())
+    }
+}
+
+impl Nla for InetUlpTlsAttribute {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        match &self.value {
+            InetUlpTlsAttributeValue::Unspec(bytes)
+            | InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(bytes)
+            | InetUlpTlsAttributeValue::RxNoPad(bytes) => {
+                append_bytes(out, bytes);
+                Ok(())
+            }
+            InetUlpTlsAttributeValue::Version(version) => {
+                append_u16(out, version.as_u16());
+                Ok(())
+            }
+            InetUlpTlsAttributeValue::Cipher(cipher) => {
+                append_u16(out, cipher.as_u16());
+                Ok(())
+            }
+            InetUlpTlsAttributeValue::TxConfig(config)
+            | InetUlpTlsAttributeValue::RxConfig(config) => {
+                append_u16(out, config.as_u16());
+                Ok(())
+            }
+            InetUlpTlsAttributeValue::TxMaxPayloadLength(length) => {
+                append_u16(out, *length);
+                Ok(())
+            }
+            InetUlpTlsAttributeValue::Other(attribute) => {
+                attribute.emit_value(out)
+            }
+        }
+    }
+
+    fn kind(&self) -> u16 {
+        let kind = match &self.value {
+            InetUlpTlsAttributeValue::Unspec(_) => INET_ULP_TLS_UNSPEC,
+            InetUlpTlsAttributeValue::Version(_) => INET_ULP_TLS_VERSION,
+            InetUlpTlsAttributeValue::Cipher(_) => INET_ULP_TLS_CIPHER,
+            InetUlpTlsAttributeValue::TxConfig(_) => INET_ULP_TLS_TXCONF,
+            InetUlpTlsAttributeValue::RxConfig(_) => INET_ULP_TLS_RXCONF,
+            InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(_) => {
+                INET_ULP_TLS_ZC_RO_TX
+            }
+            InetUlpTlsAttributeValue::RxNoPad(_) => INET_ULP_TLS_RX_NO_PAD,
+            InetUlpTlsAttributeValue::TxMaxPayloadLength(_) => {
+                INET_ULP_TLS_TX_MAX_PAYLOAD_LEN
+            }
+            InetUlpTlsAttributeValue::Other(attribute) => attribute.kind(),
+        };
+        kind | self.flags.bits()
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetUlpTlsAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let payload = buf.value();
+        let value = match buf.kind_bare() {
+            INET_ULP_TLS_UNSPEC => {
+                InetUlpTlsAttributeValue::Unspec(payload.to_vec())
+            }
+            INET_ULP_TLS_VERSION => {
+                InetUlpTlsAttributeValue::Version(InetTlsVersion::from_u16(
+                    parse_u16(payload)
+                        .context("invalid TLS_INFO_VERSION value")?,
+                ))
+            }
+            INET_ULP_TLS_CIPHER => {
+                InetUlpTlsAttributeValue::Cipher(InetTlsCipher::from_u16(
+                    parse_u16(payload)
+                        .context("invalid TLS_INFO_CIPHER value")?,
+                ))
+            }
+            INET_ULP_TLS_TXCONF => {
+                InetUlpTlsAttributeValue::TxConfig(InetTlsConfig::from_u16(
+                    parse_u16(payload)
+                        .context("invalid TLS_INFO_TXCONF value")?,
+                ))
+            }
+            INET_ULP_TLS_RXCONF => {
+                InetUlpTlsAttributeValue::RxConfig(InetTlsConfig::from_u16(
+                    parse_u16(payload)
+                        .context("invalid TLS_INFO_RXCONF value")?,
+                ))
+            }
+            INET_ULP_TLS_ZC_RO_TX => {
+                InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(payload.to_vec())
+            }
+            INET_ULP_TLS_RX_NO_PAD => {
+                InetUlpTlsAttributeValue::RxNoPad(payload.to_vec())
+            }
+            INET_ULP_TLS_TX_MAX_PAYLOAD_LEN => {
+                InetUlpTlsAttributeValue::TxMaxPayloadLength(
+                    parse_u16(payload)
+                        .context("invalid TLS_INFO_TX_MAX_PAYLOAD_LEN value")?,
+                )
+            }
+            _ => InetUlpTlsAttributeValue::Other(DefaultNla::new(
+                buf.kind_bare(),
+                payload.to_vec(),
+            )),
+        };
+        Ok(Self { flags, value })
+    }
+}
+
+/// Decoded nested TLS information inside `INET_ULP_INFO_TLS`.
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
 #[non_exhaustive]
 pub struct InetUlpTlsInfo {
-    bytes: Vec<u8>,
+    /// Nested TLS attributes in wire order.
+    pub attributes: Vec<InetUlpTlsAttribute>,
 }
 
 impl InetUlpTlsInfo {
-    /// Construct from exact nested attribute bytes.
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self { bytes }
+    /// Construct TLS information from nested attributes.
+    pub fn new(attributes: Vec<InetUlpTlsAttribute>) -> Self {
+        Self { attributes }
     }
 
-    /// Return the exact nested attribute bytes.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+    /// Parse an `INET_ULP_INFO_TLS` nested attribute payload.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let mut attributes = Vec::new();
+        for nla in NlasIterator::new(payload)? {
+            attributes.push(
+                InetUlpTlsAttribute::parse(&nla)
+                    .context("invalid nested TLS attribute")?,
+            );
+        }
+        Ok(Self { attributes })
+    }
+
+    /// Return the TLS version when present.
+    pub fn version(&self) -> Option<InetTlsVersion> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpTlsAttributeValue::Version(version) = attribute.value
+            {
+                Some(version)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the TLS cipher when present.
+    pub fn cipher(&self) -> Option<InetTlsCipher> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpTlsAttributeValue::Cipher(cipher) = attribute.value {
+                Some(cipher)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the transmit TLS configuration when present.
+    pub fn tx_config(&self) -> Option<InetTlsConfig> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpTlsAttributeValue::TxConfig(config) = attribute.value
+            {
+                Some(config)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the receive TLS configuration when present.
+    pub fn rx_config(&self) -> Option<InetTlsConfig> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpTlsAttributeValue::RxConfig(config) = attribute.value
+            {
+                Some(config)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return whether `TLS_INFO_ZC_RO_TX` is present.
+    pub fn has_zero_copy_read_only_tx(&self) -> bool {
+        self.attributes.iter().any(|attribute| {
+            matches!(
+                attribute.value,
+                InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(_)
+            )
+        })
+    }
+
+    /// Return whether `TLS_INFO_RX_NO_PAD` is present.
+    pub fn has_rx_no_pad(&self) -> bool {
+        self.attributes.iter().any(|attribute| {
+            matches!(attribute.value, InetUlpTlsAttributeValue::RxNoPad(_))
+        })
+    }
+
+    /// Return the maximum plaintext payload length when present.
+    pub fn tx_max_payload_length(&self) -> Option<u16> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpTlsAttributeValue::TxMaxPayloadLength(length) =
+                attribute.value
+            {
+                Some(length)
+            } else {
+                None
+            }
+        })
     }
 }
 
 impl Emitable for InetUlpTlsInfo {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        append_bytes(out, &self.bytes);
-        Ok(())
+        self.attributes.as_slice().emit_nested(out)
     }
 }
 
-/// A raw nested MPTCP information payload inside `INET_DIAG_ULP_INFO`.
+bitflags! {
+    /// MPTCP subflow flags reported by `MPTCP_SUBFLOW_ATTR_FLAGS`.
+    ///
+    /// Unknown bits are retained when parsing.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+    pub struct MptcpSubflowFlags: u32 {
+        /// Remote peer requested or negotiated MP_CAPABLE.
+        const MP_CAPABLE_REMOTE = 1 << 0;
+        /// Local endpoint requested or negotiated MP_CAPABLE.
+        const MP_CAPABLE_LOCAL = 1 << 1;
+        /// Remote peer requested or negotiated MP_JOIN.
+        const MP_JOIN_REMOTE = 1 << 2;
+        /// Local endpoint requested or negotiated MP_JOIN.
+        const MP_JOIN_LOCAL = 1 << 3;
+        /// Remote peer marked this subflow as backup.
+        const BACKUP_REMOTE = 1 << 4;
+        /// Local endpoint marked this subflow as backup.
+        const BACKUP_LOCAL = 1 << 5;
+        /// The subflow is fully established.
+        const FULLY_ESTABLISHED = 1 << 6;
+        /// The subflow is connected.
+        const CONNECTED = 1 << 7;
+        /// The data-sequence mapping is valid.
+        const MAP_VALID = 1 << 8;
+    }
+}
+
+/// Decoded value of one nested `INET_ULP_INFO_MPTCP` attribute.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub enum InetUlpMptcpAttributeValue {
+    /// `MPTCP_SUBFLOW_ATTR_UNSPEC` opaque payload.
+    Unspec(Vec<u8>),
+    /// Remote peer token.
+    TokenRemote(u32),
+    /// Local endpoint token.
+    TokenLocal(u32),
+    /// Relative data-sequence write value.
+    RelativeWriteSequence(u32),
+    /// Data-sequence mapping value.
+    MapSequence(u64),
+    /// Subflow-sequence mapping value.
+    MapSubflowSequence(u32),
+    /// Subflow sequence-number offset.
+    SubflowSequenceOffset(u32),
+    /// Mapped data length.
+    MapDataLength(u16),
+    /// MPTCP subflow flags.
+    Flags(MptcpSubflowFlags),
+    /// Remote endpoint ID.
+    RemoteId(u8),
+    /// Local endpoint ID.
+    LocalId(u8),
+    /// `MPTCP_SUBFLOW_ATTR_PAD` bytes.
+    Padding(Vec<u8>),
+    /// An attribute not known to this crate.
+    Other(DefaultNla),
+}
+
+impl Default for InetUlpMptcpAttributeValue {
+    fn default() -> Self {
+        Self::Unspec(Vec::new())
+    }
+}
+
+/// One nested attribute inside `INET_ULP_INFO_MPTCP`.
+#[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
+pub struct InetUlpMptcpAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// Decoded MPTCP subflow information.
+    pub value: InetUlpMptcpAttributeValue,
+}
+
+impl InetUlpMptcpAttribute {
+    /// Construct an MPTCP subflow attribute with no NLA flags.
+    pub const fn new(value: InetUlpMptcpAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set NLA flags.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl Default for InetUlpMptcpAttribute {
+    fn default() -> Self {
+        Self::new(InetUlpMptcpAttributeValue::default())
+    }
+}
+
+impl Nla for InetUlpMptcpAttribute {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        match &self.value {
+            InetUlpMptcpAttributeValue::Unspec(bytes)
+            | InetUlpMptcpAttributeValue::Padding(bytes) => {
+                append_bytes(out, bytes);
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::TokenRemote(token)
+            | InetUlpMptcpAttributeValue::TokenLocal(token)
+            | InetUlpMptcpAttributeValue::RelativeWriteSequence(token)
+            | InetUlpMptcpAttributeValue::MapSubflowSequence(token)
+            | InetUlpMptcpAttributeValue::SubflowSequenceOffset(token) => {
+                append_u32(out, *token);
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::MapSequence(sequence) => {
+                append_u64(out, *sequence);
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::MapDataLength(length) => {
+                append_u16(out, *length);
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::Flags(flags) => {
+                append_u32(out, flags.bits());
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::RemoteId(id)
+            | InetUlpMptcpAttributeValue::LocalId(id) => {
+                out.push(*id);
+                Ok(())
+            }
+            InetUlpMptcpAttributeValue::Other(attribute) => {
+                attribute.emit_value(out)
+            }
+        }
+    }
+
+    fn kind(&self) -> u16 {
+        let kind = match &self.value {
+            InetUlpMptcpAttributeValue::Unspec(_) => MPTCP_SUBFLOW_ATTR_UNSPEC,
+            InetUlpMptcpAttributeValue::TokenRemote(_) => {
+                MPTCP_SUBFLOW_ATTR_TOKEN_REM
+            }
+            InetUlpMptcpAttributeValue::TokenLocal(_) => {
+                MPTCP_SUBFLOW_ATTR_TOKEN_LOC
+            }
+            InetUlpMptcpAttributeValue::RelativeWriteSequence(_) => {
+                MPTCP_SUBFLOW_ATTR_RELWRITE_SEQ
+            }
+            InetUlpMptcpAttributeValue::MapSequence(_) => {
+                MPTCP_SUBFLOW_ATTR_MAP_SEQ
+            }
+            InetUlpMptcpAttributeValue::MapSubflowSequence(_) => {
+                MPTCP_SUBFLOW_ATTR_MAP_SFSEQ
+            }
+            InetUlpMptcpAttributeValue::SubflowSequenceOffset(_) => {
+                MPTCP_SUBFLOW_ATTR_SSN_OFFSET
+            }
+            InetUlpMptcpAttributeValue::MapDataLength(_) => {
+                MPTCP_SUBFLOW_ATTR_MAP_DATALEN
+            }
+            InetUlpMptcpAttributeValue::Flags(_) => MPTCP_SUBFLOW_ATTR_FLAGS,
+            InetUlpMptcpAttributeValue::RemoteId(_) => {
+                MPTCP_SUBFLOW_ATTR_ID_REM
+            }
+            InetUlpMptcpAttributeValue::LocalId(_) => MPTCP_SUBFLOW_ATTR_ID_LOC,
+            InetUlpMptcpAttributeValue::Padding(_) => MPTCP_SUBFLOW_ATTR_PAD,
+            InetUlpMptcpAttributeValue::Other(attribute) => attribute.kind(),
+        };
+        kind | self.flags.bits()
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetUlpMptcpAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let payload = buf.value();
+        let value = match buf.kind_bare() {
+            MPTCP_SUBFLOW_ATTR_UNSPEC => {
+                InetUlpMptcpAttributeValue::Unspec(payload.to_vec())
+            }
+            MPTCP_SUBFLOW_ATTR_TOKEN_REM => {
+                InetUlpMptcpAttributeValue::TokenRemote(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_TOKEN_REM")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_TOKEN_LOC => {
+                InetUlpMptcpAttributeValue::TokenLocal(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_TOKEN_LOC")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_RELWRITE_SEQ => {
+                InetUlpMptcpAttributeValue::RelativeWriteSequence(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_RELWRITE_SEQ")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_MAP_SEQ => {
+                InetUlpMptcpAttributeValue::MapSequence(
+                    parse_u64(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_MAP_SEQ")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_MAP_SFSEQ => {
+                InetUlpMptcpAttributeValue::MapSubflowSequence(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_MAP_SFSEQ")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_SSN_OFFSET => {
+                InetUlpMptcpAttributeValue::SubflowSequenceOffset(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_SSN_OFFSET")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_MAP_DATALEN => {
+                InetUlpMptcpAttributeValue::MapDataLength(
+                    parse_u16(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_MAP_DATALEN")?,
+                )
+            }
+            MPTCP_SUBFLOW_ATTR_FLAGS => InetUlpMptcpAttributeValue::Flags(
+                MptcpSubflowFlags::from_bits_retain(
+                    parse_u32(payload)
+                        .context("invalid MPTCP_SUBFLOW_ATTR_FLAGS")?,
+                ),
+            ),
+            MPTCP_SUBFLOW_ATTR_ID_REM => InetUlpMptcpAttributeValue::RemoteId(
+                parse_u8(payload)
+                    .context("invalid MPTCP_SUBFLOW_ATTR_ID_REM")?,
+            ),
+            MPTCP_SUBFLOW_ATTR_ID_LOC => InetUlpMptcpAttributeValue::LocalId(
+                parse_u8(payload)
+                    .context("invalid MPTCP_SUBFLOW_ATTR_ID_LOC")?,
+            ),
+            MPTCP_SUBFLOW_ATTR_PAD => {
+                InetUlpMptcpAttributeValue::Padding(payload.to_vec())
+            }
+            _ => InetUlpMptcpAttributeValue::Other(DefaultNla::new(
+                buf.kind_bare(),
+                payload.to_vec(),
+            )),
+        };
+        Ok(Self { flags, value })
+    }
+}
+
+/// Decoded nested MPTCP subflow information inside
+/// `INET_ULP_INFO_MPTCP`.
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
 #[non_exhaustive]
 pub struct InetUlpMptcpInfo {
-    bytes: Vec<u8>,
+    /// Nested MPTCP attributes in wire order.
+    pub attributes: Vec<InetUlpMptcpAttribute>,
 }
 
 impl InetUlpMptcpInfo {
-    /// Construct from exact nested attribute bytes.
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self { bytes }
+    /// Construct MPTCP subflow information from nested attributes.
+    pub fn new(attributes: Vec<InetUlpMptcpAttribute>) -> Self {
+        Self { attributes }
     }
 
-    /// Return the exact nested attribute bytes.
-    pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes
+    /// Parse an `INET_ULP_INFO_MPTCP` nested attribute payload.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        let mut attributes = Vec::new();
+        for nla in NlasIterator::new(payload)? {
+            attributes.push(
+                InetUlpMptcpAttribute::parse(&nla)
+                    .context("invalid nested MPTCP attribute")?,
+            );
+        }
+        Ok(Self { attributes })
+    }
+
+    /// Return the remote peer token when present.
+    pub fn token_remote(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::TokenRemote(token) =
+                attribute.value
+            {
+                Some(token)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the local endpoint token when present.
+    pub fn token_local(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::TokenLocal(token) =
+                attribute.value
+            {
+                Some(token)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the relative data-sequence write value when present.
+    pub fn relative_write_sequence(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::RelativeWriteSequence(value) =
+                attribute.value
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the subflow flags when present.
+    pub fn flags(&self) -> Option<MptcpSubflowFlags> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::Flags(flags) = attribute.value {
+                Some(flags)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the data-sequence mapping value when present.
+    pub fn map_sequence(&self) -> Option<u64> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::MapSequence(sequence) =
+                attribute.value
+            {
+                Some(sequence)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the subflow-sequence mapping value when present.
+    pub fn map_subflow_sequence(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::MapSubflowSequence(value) =
+                attribute.value
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the subflow sequence-number offset when present.
+    pub fn subflow_sequence_offset(&self) -> Option<u32> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::SubflowSequenceOffset(value) =
+                attribute.value
+            {
+                Some(value)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the mapped data length when present.
+    pub fn map_data_length(&self) -> Option<u16> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::MapDataLength(length) =
+                attribute.value
+            {
+                Some(length)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the remote endpoint ID when present.
+    pub fn remote_id(&self) -> Option<u8> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::RemoteId(id) = attribute.value {
+                Some(id)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return the local endpoint ID when present.
+    pub fn local_id(&self) -> Option<u8> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpMptcpAttributeValue::LocalId(id) = attribute.value {
+                Some(id)
+            } else {
+                None
+            }
+        })
     }
 }
 
 impl Emitable for InetUlpMptcpInfo {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        append_bytes(out, &self.bytes);
-        Ok(())
+        self.attributes.as_slice().emit_nested(out)
     }
 }
 
@@ -1263,6 +2101,28 @@ impl InetUlpInfo {
         self.attributes.iter().find_map(|attribute| {
             if let InetUlpInfoAttributeValue::Name(name) = &attribute.value {
                 Some(name.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded TLS information when present.
+    pub fn tls(&self) -> Option<&InetUlpTlsInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpInfoAttributeValue::Tls(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded MPTCP subflow information when present.
+    pub fn mptcp(&self) -> Option<&InetUlpMptcpInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetUlpInfoAttributeValue::Mptcp(info) = &attribute.value {
+                Some(info)
             } else {
                 None
             }
@@ -1383,10 +2243,12 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetUlpInfoAttribute {
                 )?)
             }
             INET_ULP_INFO_TLS => InetUlpInfoAttributeValue::Tls(
-                InetUlpTlsInfo::new(payload.to_vec()),
+                InetUlpTlsInfo::parse(payload)
+                    .context("invalid INET_ULP_INFO_TLS value")?,
             ),
             INET_ULP_INFO_MPTCP => InetUlpInfoAttributeValue::Mptcp(
-                InetUlpMptcpInfo::new(payload.to_vec()),
+                InetUlpMptcpInfo::parse(payload)
+                    .context("invalid INET_ULP_INFO_MPTCP value")?,
             ),
             _ => InetUlpInfoAttributeValue::Other(DefaultNla::new(
                 buf.kind_bare(),
@@ -2046,9 +2908,16 @@ mod tests {
         InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Sig,
         InetDiagMd5Signatures, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
-        InetDiagSocketOptions, InetDiagVegasInfo, INET_DIAG_SOCKOPT,
+        InetDiagSocketOptions, InetDiagVegasInfo, InetTlsCipher, InetTlsConfig,
+        InetTlsVersion, InetUlpInfo, InetUlpInfoAttribute,
+        InetUlpInfoAttributeValue, InetUlpMptcpAttribute,
+        InetUlpMptcpAttributeValue, InetUlpMptcpInfo, InetUlpTlsAttribute,
+        InetUlpTlsAttributeValue, InetUlpTlsInfo, MptcpSubflowFlags,
+        INET_DIAG_SOCKOPT,
     };
-    use netlink_packet_core::{Emitable, Nla, NlaBuffer, Parseable};
+    use netlink_packet_core::{
+        DefaultNla, Emitable, Nla, NlaBuffer, Parseable,
+    };
     use std::net::SocketAddr;
 
     use crate::{types::NlaFlags, AddressFamily};
@@ -2229,5 +3098,177 @@ mod tests {
             );
             round_trip(&attribute);
         }
+    }
+
+    #[test]
+    fn nested_tls_attributes_round_trip_and_preserve_unknowns() {
+        for version in [
+            InetTlsVersion::Tls12,
+            InetTlsVersion::Tls13,
+            InetTlsVersion::Other(0x1234),
+        ] {
+            assert_eq!(InetTlsVersion::from_u16(version.as_u16()), version);
+        }
+        for cipher in [
+            InetTlsCipher::AesGcm128,
+            InetTlsCipher::AesGcm256,
+            InetTlsCipher::AesCcm128,
+            InetTlsCipher::ChaCha20Poly1305,
+            InetTlsCipher::Sm4Gcm,
+            InetTlsCipher::Sm4Ccm,
+            InetTlsCipher::AriaGcm128,
+            InetTlsCipher::AriaGcm256,
+            InetTlsCipher::Other(0xffff),
+        ] {
+            assert_eq!(InetTlsCipher::from_u16(cipher.as_u16()), cipher);
+        }
+        for config in [
+            InetTlsConfig::Unconfigured,
+            InetTlsConfig::Base,
+            InetTlsConfig::Software,
+            InetTlsConfig::Hardware,
+            InetTlsConfig::HardwareRecord,
+            InetTlsConfig::Other(9),
+        ] {
+            assert_eq!(InetTlsConfig::from_u16(config.as_u16()), config);
+        }
+
+        let tls = InetUlpTlsInfo::new(vec![
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Unspec(vec![
+                0xaa,
+            ])),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Version(
+                InetTlsVersion::Tls13,
+            ))
+            .with_flags(NlaFlags::NESTED | NlaFlags::NET_BYTE_ORDER),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Cipher(
+                InetTlsCipher::Other(0x1234),
+            )),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::TxConfig(
+                InetTlsConfig::HardwareRecord,
+            )),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::RxConfig(
+                InetTlsConfig::Other(9),
+            )),
+            InetUlpTlsAttribute::new(
+                InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(vec![0xbb]),
+            ),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::RxNoPad(vec![
+                0xcc,
+            ])),
+            InetUlpTlsAttribute::new(
+                InetUlpTlsAttributeValue::TxMaxPayloadLength(0x4000),
+            ),
+            InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Other(
+                DefaultNla::new(99, vec![0xdd, 0xee]),
+            )),
+        ]);
+        assert_eq!(tls.version(), Some(InetTlsVersion::Tls13));
+        assert_eq!(tls.cipher(), Some(InetTlsCipher::Other(0x1234)));
+        assert_eq!(tls.tx_config(), Some(InetTlsConfig::HardwareRecord));
+        assert_eq!(tls.rx_config(), Some(InetTlsConfig::Other(9)));
+        assert!(tls.has_zero_copy_read_only_tx());
+        assert!(tls.has_rx_no_pad());
+        assert_eq!(tls.tx_max_payload_length(), Some(0x4000));
+
+        let outer = InetDiagAttribute::new(InetDiagAttributeValue::UlpInfo(
+            InetUlpInfo::new(vec![
+                InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Name(
+                    "tls".to_owned(),
+                )),
+                InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Tls(
+                    tls.clone(),
+                )),
+                InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Other(
+                    DefaultNla::new(99, vec![1, 2, 3]),
+                ))
+                .with_flags(NlaFlags::NESTED),
+            ]),
+        ))
+        .with_flags(NlaFlags::NESTED);
+        round_trip(&outer);
+    }
+
+    #[test]
+    fn nested_mptcp_attributes_round_trip_and_preserve_unknowns() {
+        let flags = MptcpSubflowFlags::from_bits_retain(0xffff_ffff);
+        assert_eq!(flags.bits(), 0xffff_ffff);
+        let mptcp = InetUlpMptcpInfo::new(vec![
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Unspec(
+                vec![0xaa],
+            )),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::TokenRemote(u32::MAX),
+            ),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::TokenLocal(
+                2,
+            )),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::RelativeWriteSequence(3),
+            ),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::MapSequence(u64::MAX),
+            ),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::MapSubflowSequence(5),
+            ),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::SubflowSequenceOffset(6),
+            ),
+            InetUlpMptcpAttribute::new(
+                InetUlpMptcpAttributeValue::MapDataLength(7),
+            )
+            .with_flags(NlaFlags::NET_BYTE_ORDER),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Flags(
+                flags,
+            )),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::RemoteId(8)),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::LocalId(9)),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Padding(
+                vec![0xbb],
+            )),
+            InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Other(
+                DefaultNla::new(99, vec![0xcc, 0xdd]),
+            )),
+        ]);
+        assert_eq!(mptcp.token_remote(), Some(u32::MAX));
+        assert_eq!(mptcp.token_local(), Some(2));
+        assert_eq!(mptcp.relative_write_sequence(), Some(3));
+        assert_eq!(mptcp.flags(), Some(flags));
+        assert_eq!(mptcp.map_sequence(), Some(u64::MAX));
+        assert_eq!(mptcp.map_subflow_sequence(), Some(5));
+        assert_eq!(mptcp.subflow_sequence_offset(), Some(6));
+        assert_eq!(mptcp.map_data_length(), Some(7));
+        assert_eq!(mptcp.remote_id(), Some(8));
+        assert_eq!(mptcp.local_id(), Some(9));
+
+        let outer = InetDiagAttribute::new(InetDiagAttributeValue::UlpInfo(
+            InetUlpInfo::new(vec![
+                InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Name(
+                    "mptcp".to_owned(),
+                )),
+                InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Mptcp(
+                    mptcp.clone(),
+                )),
+            ]),
+        ))
+        .with_flags(NlaFlags::NESTED);
+        round_trip(&outer);
+    }
+
+    #[test]
+    fn nested_known_scalar_attributes_reject_wrong_lengths() {
+        let short_tls_version =
+            [0x05, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00];
+        assert!(InetUlpTlsAttribute::parse(
+            &NlaBuffer::new(&short_tls_version).unwrap()
+        )
+        .is_err());
+
+        let short_mptcp_sequence = [0x08, 0x00, 0x04, 0x00, 1, 2, 3, 4];
+        assert!(InetUlpMptcpAttribute::parse(
+            &NlaBuffer::new(&short_mptcp_sequence).unwrap()
+        )
+        .is_err());
     }
 }

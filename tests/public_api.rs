@@ -25,12 +25,15 @@ use netlink_packet_sock_diag::{
         InetDiagSkV6Only, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
         InetDiagSocketOptions, InetDiagVegasInfo, InetRequest, InetResponse,
-        InetResponseHeader, InetSkBpfStorageValue, InetUlpInfo,
-        InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpInfo,
-        InetUlpTlsInfo, IpProtocol, LegacyMemInfo, MemInfo, RawProtocol,
-        ShutdownFlags, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
-        SocketState, StateFlags, TcpCongestionState, TcpDeliveryRateFlags,
-        TcpEcnOptions, TcpInfo, TcpInfoOptions, TcpWindowScale, Timer,
+        InetResponseHeader, InetSkBpfStorageValue, InetTlsCipher,
+        InetTlsConfig, InetTlsVersion, InetUlpInfo, InetUlpInfoAttribute,
+        InetUlpInfoAttributeValue, InetUlpMptcpAttribute,
+        InetUlpMptcpAttributeValue, InetUlpMptcpInfo, InetUlpTlsAttribute,
+        InetUlpTlsAttributeValue, InetUlpTlsInfo, IpProtocol, LegacyMemInfo,
+        MemInfo, MptcpSubflowFlags, RawProtocol, ShutdownFlags, SocketCookie,
+        SocketId, SocketIdV4, SocketIdV6, SocketState, StateFlags,
+        TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
+        TcpInfoOptions, TcpWindowScale, Timer,
     },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
@@ -546,10 +549,82 @@ fn public_inet_request_and_response_builders_round_trip() {
     let mut md5_signatures = InetDiagMd5Signatures::new(vec![md5_entry]);
     md5_signatures.remains = vec![0xcc];
 
-    let tls_info = InetUlpTlsInfo::new(vec![1, 2]);
-    let mptcp_info = InetUlpMptcpInfo::new(vec![3, 4]);
-    assert_eq!(tls_info.as_bytes(), &[1, 2]);
-    assert_eq!(mptcp_info.as_bytes(), &[3, 4]);
+    let tls_info = InetUlpTlsInfo::new(vec![
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Unspec(vec![1])),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Version(
+            InetTlsVersion::Tls12,
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Cipher(
+            InetTlsCipher::AesGcm128,
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::TxConfig(
+            InetTlsConfig::Software,
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::RxConfig(
+            InetTlsConfig::Base,
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::ZeroCopyReadOnlyTx(
+            Vec::new(),
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::RxNoPad(Vec::new())),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::TxMaxPayloadLength(
+            0x4000,
+        )),
+        InetUlpTlsAttribute::new(InetUlpTlsAttributeValue::Other(
+            DefaultNla::new(99, vec![2]),
+        )),
+    ]);
+    assert_eq!(tls_info.version(), Some(InetTlsVersion::Tls12));
+    assert_eq!(tls_info.cipher(), Some(InetTlsCipher::AesGcm128));
+    assert_eq!(tls_info.tx_config(), Some(InetTlsConfig::Software));
+    assert_eq!(tls_info.rx_config(), Some(InetTlsConfig::Base));
+    assert!(tls_info.has_zero_copy_read_only_tx());
+    assert!(tls_info.has_rx_no_pad());
+    assert_eq!(tls_info.tx_max_payload_length(), Some(0x4000));
+
+    let mptcp_flags = MptcpSubflowFlags::MP_CAPABLE_REMOTE
+        | MptcpSubflowFlags::CONNECTED
+        | MptcpSubflowFlags::from_bits_retain(1 << 31);
+    let mptcp_info = InetUlpMptcpInfo::new(vec![
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Unspec(vec![3])),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::TokenRemote(1)),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::TokenLocal(2)),
+        InetUlpMptcpAttribute::new(
+            InetUlpMptcpAttributeValue::RelativeWriteSequence(3),
+        ),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::MapSequence(4)),
+        InetUlpMptcpAttribute::new(
+            InetUlpMptcpAttributeValue::MapSubflowSequence(5),
+        ),
+        InetUlpMptcpAttribute::new(
+            InetUlpMptcpAttributeValue::SubflowSequenceOffset(6),
+        ),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::MapDataLength(
+            7,
+        )),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Flags(
+            mptcp_flags,
+        )),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::RemoteId(8)),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::LocalId(9)),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Padding(
+            Vec::new(),
+        )),
+        InetUlpMptcpAttribute::new(InetUlpMptcpAttributeValue::Other(
+            DefaultNla::new(99, vec![4]),
+        )),
+    ]);
+    assert_eq!(mptcp_info.token_remote(), Some(1));
+    assert_eq!(mptcp_info.token_local(), Some(2));
+    assert_eq!(mptcp_info.relative_write_sequence(), Some(3));
+    assert_eq!(mptcp_info.flags(), Some(mptcp_flags));
+    assert_eq!(mptcp_info.map_sequence(), Some(4));
+    assert_eq!(mptcp_info.map_subflow_sequence(), Some(5));
+    assert_eq!(mptcp_info.subflow_sequence_offset(), Some(6));
+    assert_eq!(mptcp_info.map_data_length(), Some(7));
+    assert_eq!(mptcp_info.remote_id(), Some(8));
+    assert_eq!(mptcp_info.local_id(), Some(9));
+
     let ulp_info = InetUlpInfo::new(vec![
         InetUlpInfoAttribute::new(InetUlpInfoAttributeValue::Unspec(vec![
             0x00,
@@ -565,13 +640,17 @@ fn public_inet_request_and_response_builders_round_trip() {
         )),
     ]);
     assert_eq!(ulp_info.name(), Some("espintcp"));
+    assert!(ulp_info.tls().is_some());
+    assert!(ulp_info.mptcp().is_some());
     assert_eq!(InetUlpInfoAttribute::default().kind(), INET_ULP_INFO_UNSPEC);
     assert_eq!(
         InetUlpInfo::default().attributes,
         Vec::<InetUlpInfoAttribute>::new()
     );
-    assert_eq!(InetUlpTlsInfo::default().as_bytes(), &[]);
-    assert_eq!(InetUlpMptcpInfo::default().as_bytes(), &[]);
+    assert!(InetUlpTlsInfo::default().attributes.is_empty());
+    assert!(InetUlpMptcpInfo::default().attributes.is_empty());
+    assert_eq!(InetUlpTlsAttribute::default().kind(), 0);
+    assert_eq!(InetUlpMptcpAttribute::default().kind(), 0);
 
     let storage_value = InetSkBpfStorageValue::new(vec![0xde, 0xad]);
     assert_eq!(storage_value.as_bytes(), &[0xde, 0xad]);
@@ -671,6 +750,11 @@ fn public_inet_request_and_response_builders_round_trip() {
         b"public-api-key"
     );
     assert!(response.ulp_info().is_some());
+    assert_eq!(
+        response.ulp_tls_info().unwrap().version(),
+        Some(InetTlsVersion::Tls12)
+    );
+    assert_eq!(response.ulp_mptcp_info().unwrap().token_local(), Some(2));
     assert!(response.sk_bpf_storages().is_some());
     assert_eq!(response.cgroup_id(), Some(0x1234_5678_9abc_def0));
     assert!(response.socket_options().is_some());

@@ -13,11 +13,11 @@ use crate::{
         InetDiagSkBpfStorage, InetDiagSkBpfStorageAttributeValue,
         InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
         InetDiagSkBpfStorages, InetRequest, InetResponse, InetResponseHeader,
-        InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
-        InetUlpInfoAttributeValue, IpProtocol, MemInfo, RawProtocol,
-        ShutdownFlags, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
-        SocketState, StateFlags, TcpCongestionState, TcpInfo, TcpInfoOptions,
-        Timer,
+        InetSkBpfStorageValue, InetTlsCipher, InetTlsConfig, InetTlsVersion,
+        InetUlpInfo, InetUlpInfoAttribute, InetUlpInfoAttributeValue,
+        IpProtocol, MemInfo, MptcpSubflowFlags, RawProtocol, ShutdownFlags,
+        SocketCookie, SocketId, SocketIdV4, SocketIdV6, SocketState,
+        StateFlags, TcpCongestionState, TcpInfo, TcpInfoOptions, Timer,
     },
     AddressFamily, NlaFlags,
 };
@@ -569,6 +569,85 @@ fn ulp_info_from_nlmon_capture_round_trips() {
     let mut emitted = Vec::new();
     attribute.emit(&mut emitted).unwrap();
     assert_eq!(emitted, ULP_INFO_NLA_CAPTURE);
+}
+
+// Linux 7.3.9 `nlmon` captures of nested TLS and MPTCP ULP attributes.
+const ULP_INFO_TLS_CAPTURE: &[u8] = &[
+    0x38, 0x00, 0x13, 0x00, 0x08, 0x00, 0x01, 0x00, 0x74, 0x6c, 0x73, 0x00,
+    0x2c, 0x00, 0x02, 0x00, 0x06, 0x00, 0x01, 0x00, 0x03, 0x03, 0x00, 0x00,
+    0x06, 0x00, 0x02, 0x00, 0x33, 0x00, 0x00, 0x00, 0x06, 0x00, 0x03, 0x00,
+    0x02, 0x00, 0x00, 0x00, 0x06, 0x00, 0x04, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x06, 0x00, 0x07, 0x00, 0x00, 0x40, 0x00, 0x00,
+];
+const ULP_INFO_MPTCP_CAPTURE: &[u8] = &[
+    0x68, 0x00, 0x13, 0x00, 0x0a, 0x00, 0x01, 0x00, 0x6d, 0x70, 0x74, 0x63,
+    0x70, 0x00, 0x00, 0x00, 0x58, 0x00, 0x03, 0x00, 0x08, 0x00, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x02, 0x00, 0xb1, 0x0a, 0x3b, 0x7f,
+    0x08, 0x00, 0x08, 0x00, 0xc1, 0x00, 0x00, 0x00, 0x05, 0x00, 0x09, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x04, 0x00,
+    0xa9, 0x6e, 0x3d, 0xcf, 0x5b, 0x30, 0x4b, 0x7e, 0x08, 0x00, 0x05, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x06, 0x00, 0xf2, 0xc0, 0xc4, 0x5c,
+    0x06, 0x00, 0x07, 0x00, 0x01, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn nested_tls_ulp_from_nlmon_capture_round_trips() {
+    let attribute = InetDiagAttribute::parse(
+        &NlaBuffer::new(ULP_INFO_TLS_CAPTURE).unwrap(),
+    )
+    .unwrap();
+    let InetDiagAttributeValue::UlpInfo(info) = &attribute.value else {
+        panic!("expected ULP info");
+    };
+    assert_eq!(info.name(), Some("tls"));
+    let tls = info.tls().unwrap();
+    assert_eq!(tls.version(), Some(InetTlsVersion::Tls12));
+    assert_eq!(tls.cipher(), Some(InetTlsCipher::AesGcm128));
+    assert_eq!(tls.tx_config(), Some(InetTlsConfig::Software));
+    assert_eq!(tls.rx_config(), Some(InetTlsConfig::Base));
+    assert!(!tls.has_zero_copy_read_only_tx());
+    assert!(!tls.has_rx_no_pad());
+    assert_eq!(tls.tx_max_payload_length(), Some(0x4000));
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, ULP_INFO_TLS_CAPTURE);
+}
+
+#[test]
+fn nested_mptcp_ulp_from_nlmon_capture_round_trips() {
+    let attribute = InetDiagAttribute::parse(
+        &NlaBuffer::new(ULP_INFO_MPTCP_CAPTURE).unwrap(),
+    )
+    .unwrap();
+    let InetDiagAttributeValue::UlpInfo(info) = &attribute.value else {
+        panic!("expected ULP info");
+    };
+    assert_eq!(info.name(), Some("mptcp"));
+    let mptcp = info.mptcp().unwrap();
+    assert_eq!(mptcp.token_remote(), Some(0));
+    assert_eq!(mptcp.token_local(), Some(0x7f3b_0ab1));
+    assert_eq!(mptcp.relative_write_sequence(), Some(2));
+    assert_eq!(
+        mptcp.flags(),
+        Some(
+            MptcpSubflowFlags::MP_CAPABLE_REMOTE
+                | MptcpSubflowFlags::FULLY_ESTABLISHED
+                | MptcpSubflowFlags::CONNECTED
+        )
+    );
+    assert_eq!(mptcp.remote_id(), Some(0));
+    assert_eq!(mptcp.local_id(), Some(0));
+    assert_eq!(mptcp.map_sequence(), Some(0x7e4b_305b_cf3d_6ea9));
+    assert_eq!(mptcp.map_subflow_sequence(), Some(1));
+    assert_eq!(mptcp.subflow_sequence_offset(), Some(0x5cc4_c0f2));
+    assert_eq!(mptcp.map_data_length(), Some(1));
+    assert_eq!(mptcp.attributes.len(), 10);
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, ULP_INFO_MPTCP_CAPTURE);
 }
 
 #[test]

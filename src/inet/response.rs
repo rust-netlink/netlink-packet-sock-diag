@@ -14,7 +14,7 @@ use crate::{
             InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
             InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Signatures,
             InetDiagSkBpfStorages, InetDiagSocketOptions, InetDiagVegasInfo,
-            InetUlpInfo,
+            InetUlpInfo, InetUlpMptcpInfo, InetUlpTlsInfo,
         },
         socket_id::SocketIdBuffer,
         SocketId,
@@ -376,6 +376,16 @@ impl InetResponse {
                 None
             }
         })
+    }
+
+    /// Return decoded TLS information nested inside `INET_DIAG_ULP_INFO`.
+    pub fn ulp_tls_info(&self) -> Option<&InetUlpTlsInfo> {
+        self.ulp_info().and_then(InetUlpInfo::tls)
+    }
+
+    /// Return decoded MPTCP information nested inside `INET_DIAG_ULP_INFO`.
+    pub fn ulp_mptcp_info(&self) -> Option<&InetUlpMptcpInfo> {
+        self.ulp_info().and_then(InetUlpInfo::mptcp)
     }
 
     /// Return decoded Vegas congestion-control information.

@@ -17,8 +17,11 @@ pub use self::{
         InetDiagSkBpfStorages, InetDiagSkV6Only, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
         InetDiagSocketOptions, InetDiagVegasInfo, InetSkBpfStorageValue,
-        InetUlpInfo, InetUlpInfoAttribute, InetUlpInfoAttributeValue,
-        InetUlpMptcpInfo, InetUlpTlsInfo, LegacyMemInfo, MemInfo,
+        InetTlsCipher, InetTlsConfig, InetTlsVersion, InetUlpInfo,
+        InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpAttribute,
+        InetUlpMptcpAttributeValue, InetUlpMptcpInfo, InetUlpTlsAttribute,
+        InetUlpTlsAttributeValue, InetUlpTlsInfo, LegacyMemInfo, MemInfo,
+        MptcpSubflowFlags,
     },
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
     request_attributes::{
