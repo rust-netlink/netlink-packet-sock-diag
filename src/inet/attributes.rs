@@ -265,10 +265,11 @@ impl Emitable for MemInfo {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum Nla {
+pub enum InetDiagAttribute {
     /// The memory information of the socket. This attribute is
-    /// similar to `Nla::MemInfo` but provides less information. On
-    /// recent kernels, `Nla::MemInfo` is used instead.
+    /// similar to [`InetDiagAttribute::MemInfo`] but provides less
+    /// information. On recent kernels,
+    /// [`InetDiagAttribute::MemInfo`] is used instead.
     // ref: https://patchwork.ozlabs.org/patch/154816/
     LegacyMemInfo(LegacyMemInfo),
     /// the TCP information
@@ -298,9 +299,9 @@ pub enum Nla {
     Other(DefaultNla),
 }
 
-impl netlink_packet_core::Nla for Nla {
+impl netlink_packet_core::Nla for InetDiagAttribute {
     fn kind(&self) -> u16 {
-        use self::Nla::*;
+        use self::InetDiagAttribute::*;
         match *self {
             LegacyMemInfo(_) => INET_DIAG_MEMINFO,
             TcpInfo(_) => INET_DIAG_INFO,
@@ -318,7 +319,7 @@ impl netlink_packet_core::Nla for Nla {
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        use self::Nla::*;
+        use self::InetDiagAttribute::*;
         match *self {
             LegacyMemInfo(ref value) => value.emit_nested(out)?,
             #[cfg(feature = "rich_nlas")]
@@ -353,7 +354,7 @@ impl netlink_packet_core::Nla for Nla {
     }
 }
 
-impl<'a> Parseable<NlaBuffer<'a>> for Nla {
+impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
         Ok(match buf.kind_bare() {

@@ -17,7 +17,6 @@ rich_nlas = []
 netlink-packet-core = "1.0.0"
 bitflags = "2"
 libc = "0.2.77"
-smallvec = "1.4.2"
 zerocopy = { version = "0.8", features = ["derive"] }
 
 [dev-dependencies]
