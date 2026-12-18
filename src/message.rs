@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: MIT
 
 use netlink_packet_core::{
-    DecodeError, EmitWriter, Emitable, EncodeError, ErrorContext,
-    NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload, Parseable,
-    ParseableParametrized,
+    DecodeError, DefaultMessage, EmitWriter, Emitable, EncodeError,
+    ErrorContext, NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload,
+    Parseable, ParseableParametrized, NLM_F_REQUEST,
 };
 
 use crate::constants::*;
 use crate::{inet, unix, SOCK_DESTROY, SOCK_DIAG_BY_FAMILY};
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub enum SockDiagMessage {
     InetRequest(inet::InetRequest),
     InetResponse(Box<inet::InetResponse>),
     UnixRequest(unix::UnixRequest),
     UnixResponse(Box<unix::UnixResponse>),
+    /// An address family or message type this crate does not decode.
+    Other(DefaultMessage),
 }
 
 impl SockDiagMessage {
@@ -33,9 +36,93 @@ impl SockDiagMessage {
         matches!(self, SockDiagMessage::UnixResponse(_))
     }
 
-    pub fn message_type(&self) -> u16 {
-        SOCK_DIAG_BY_FAMILY
+    /// Parse a `SOCK_DIAG_BY_FAMILY` request payload.
+    pub fn parse_request(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::parse_with_direction(
+            payload,
+            SOCK_DIAG_BY_FAMILY,
+            Direction::Request,
+        )
     }
+
+    /// Parse a `SOCK_DIAG_BY_FAMILY` response payload.
+    pub fn parse_response(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::parse_with_direction(
+            payload,
+            SOCK_DIAG_BY_FAMILY,
+            Direction::Response,
+        )
+    }
+
+    pub fn message_type(&self) -> u16 {
+        match self {
+            SockDiagMessage::Other(message) => message.message_type(),
+            _ => SOCK_DIAG_BY_FAMILY,
+        }
+    }
+
+    fn parse_with_direction(
+        payload: &[u8],
+        message_type: u16,
+        direction: Direction,
+    ) -> Result<Self, DecodeError> {
+        if message_type != SOCK_DIAG_BY_FAMILY {
+            return Ok(SockDiagMessage::Other(DefaultMessage::new(
+                message_type,
+                payload.to_vec(),
+            )));
+        }
+
+        if payload.len() < 2 {
+            return Err(format!(
+                "invalid buffer: length is {} but packets are at least 2 bytes",
+                payload.len()
+            )
+            .into());
+        }
+
+        let family = payload[0];
+        let message = match (direction, family) {
+            (Direction::Request, AF_INET) | (Direction::Request, AF_INET6) => {
+                let err = "invalid AF_INET or AF_INET6 request";
+                SockDiagMessage::InetRequest(
+                    inet::InetRequest::parse(payload).context(err)?,
+                )
+            }
+            (Direction::Request, AF_UNIX) => {
+                let err = "invalid AF_UNIX request";
+                SockDiagMessage::UnixRequest(
+                    unix::UnixRequest::parse(payload).context(err)?,
+                )
+            }
+            (Direction::Response, AF_INET)
+            | (Direction::Response, AF_INET6) => {
+                let err = "invalid AF_INET or AF_INET6 response";
+                SockDiagMessage::InetResponse(Box::new(
+                    inet::InetResponse::parse(payload).context(err)?,
+                ))
+            }
+            (Direction::Response, AF_UNIX) => {
+                let err = "invalid AF_UNIX response";
+                SockDiagMessage::UnixResponse(Box::new(
+                    unix::UnixResponse::parse(payload).context(err)?,
+                ))
+            }
+            (_, _) => {
+                return Ok(SockDiagMessage::Other(DefaultMessage::new(
+                    SOCK_DIAG_BY_FAMILY,
+                    payload.to_vec(),
+                )))
+            }
+        };
+        Ok(message)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Request,
+    Response,
 }
 
 impl ParseableParametrized<[u8], u16> for SockDiagMessage {
@@ -43,45 +130,10 @@ impl ParseableParametrized<[u8], u16> for SockDiagMessage {
         buf: &[u8],
         message_type: u16,
     ) -> Result<Self, DecodeError> {
-        use self::SockDiagMessage::*;
-
-        if buf.len() < 2 {
-            return Err(format!(
-                "invalid buffer: length is {} but packets are at least 2 bytes",
-                buf.len()
-            )
-            .into());
-        }
-
-        let message = match (message_type, buf[0]) {
-            (SOCK_DIAG_BY_FAMILY, AF_INET) => {
-                let err = "invalid AF_INET response";
-                InetResponse(Box::new(
-                    inet::InetResponse::parse(buf).context(err)?,
-                ))
-            }
-            (SOCK_DIAG_BY_FAMILY, AF_INET6) => {
-                let err = "invalid AF_INET6 response";
-                InetResponse(Box::new(
-                    inet::InetResponse::parse(buf).context(err)?,
-                ))
-            }
-            (SOCK_DIAG_BY_FAMILY, AF_UNIX) => {
-                let err = "invalid AF_UNIX response";
-                UnixResponse(Box::new(
-                    unix::UnixResponse::parse(buf).context(err)?,
-                ))
-            }
-            (SOCK_DIAG_BY_FAMILY, af) => {
-                return Err(format!("unknown address family {af}").into())
-            }
-            _ => {
-                return Err(
-                    format!("unknown message type {message_type}").into()
-                )
-            }
-        };
-        Ok(message)
+        // The parameter carries only the message type. Header-aware callers
+        // should use `NetlinkDeserializable` so request messages are
+        // recognised from `NLM_F_REQUEST`.
+        Self::parse_with_direction(buf, message_type, Direction::Response)
     }
 }
 
@@ -94,6 +146,7 @@ impl Emitable for SockDiagMessage {
             InetResponse(ref msg) => msg.emit_nested(out)?,
             UnixRequest(ref msg) => msg.emit_nested(out)?,
             UnixResponse(ref msg) => msg.emit_nested(out)?,
+            Other(ref msg) => msg.emit_nested(out)?,
         }
         Ok(())
     }
@@ -110,7 +163,16 @@ impl NetlinkDeserializable for SockDiagMessage {
         header: &NetlinkHeader,
         payload: &[u8],
     ) -> Result<Self, DecodeError> {
-        SockDiagMessage::parse_with_param(payload, header.message_type)
+        let direction = if header.flags & NLM_F_REQUEST != 0 {
+            Direction::Request
+        } else {
+            Direction::Response
+        };
+        SockDiagMessage::parse_with_direction(
+            payload,
+            header.message_type,
+            direction,
+        )
     }
 }
 
@@ -120,6 +182,14 @@ pub struct SockDiagDestroy(SockDiagMessage);
 impl SockDiagDestroy {
     pub fn new(message: SockDiagMessage) -> SockDiagDestroy {
         SockDiagDestroy(message)
+    }
+
+    pub fn message(&self) -> &SockDiagMessage {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> SockDiagMessage {
+        self.0
     }
 }
 
@@ -137,11 +207,115 @@ impl NetlinkMessagePayload for SockDiagDestroy {
 
 impl NetlinkDeserializable for SockDiagDestroy {
     fn deserialize(
-        header: &NetlinkHeader,
+        _header: &NetlinkHeader,
         payload: &[u8],
     ) -> Result<Self, DecodeError> {
-        Ok(SockDiagDestroy::new(SockDiagMessage::deserialize(
-            header, payload,
+        Ok(SockDiagDestroy::new(SockDiagMessage::parse_request(
+            payload,
         )?))
+    }
+}
+
+#[cfg(all(test, not(target_endian = "big")))]
+mod tests {
+    use netlink_packet_core::{
+        Emitable, NetlinkDeserializable, NetlinkHeader, NLM_F_DUMP,
+        NLM_F_REQUEST,
+    };
+
+    use super::SockDiagMessage;
+    use crate::{
+        constants::*, inet::InetRequest, unix::UnixRequest, SockDiagDestroy,
+    };
+
+    fn emit<T: Emitable>(value: &T) -> Vec<u8> {
+        let mut buffer = Vec::new();
+        value.emit(&mut buffer).unwrap();
+        buffer
+    }
+
+    fn netlink_header(message_type: u16, flags: u16) -> NetlinkHeader {
+        let mut header = NetlinkHeader::default();
+        header.message_type = message_type;
+        header.flags = flags;
+        header
+    }
+
+    #[test]
+    fn inet_request_uses_request_direction() {
+        let payload = vec![
+            0x02, 0x06, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00,
+        ];
+        let header =
+            netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+
+        let parsed = SockDiagMessage::deserialize(&header, &payload).unwrap();
+        assert!(matches!(
+            parsed,
+            SockDiagMessage::InetRequest(InetRequest { .. })
+        ));
+        assert_eq!(emit(&parsed), payload);
+    }
+
+    #[test]
+    fn unix_request_uses_request_direction() {
+        let payload = vec![
+            0x01, 0x00, 0x00, 0x00, 0x02, 0x04, 0x00, 0x00, 0x34, 0x12, 0x00,
+            0x00, 0x04, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+            0xff, 0xff,
+        ];
+        let header =
+            netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+
+        let parsed = SockDiagMessage::deserialize(&header, &payload).unwrap();
+        assert!(matches!(
+            parsed,
+            SockDiagMessage::UnixRequest(UnixRequest { .. })
+        ));
+        assert_eq!(emit(&parsed), payload);
+    }
+
+    #[test]
+    fn destroy_message_deserializes_request_payload() {
+        let payload = vec![
+            0x02, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa8, 0xdf, 0xa8,
+            0xde, 0x7f, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7f, 0x00, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x13, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00,
+        ];
+        let header = netlink_header(SOCK_DESTROY, NLM_F_REQUEST);
+
+        let parsed = SockDiagDestroy::deserialize(&header, &payload).unwrap();
+        assert!(matches!(parsed.message(), SockDiagMessage::InetRequest(_)));
+        assert_eq!(emit(&parsed), payload);
+    }
+
+    #[test]
+    fn unknown_message_type_round_trips_as_opaque() {
+        let payload = vec![0xde, 0xad, 0xbe, 0xef];
+        let header = netlink_header(0xffff, 0);
+
+        let parsed = SockDiagMessage::deserialize(&header, &payload).unwrap();
+        assert!(matches!(parsed, SockDiagMessage::Other(_)));
+        assert_eq!(parsed.message_type(), 0xffff);
+        assert_eq!(emit(&parsed), payload);
+    }
+
+    #[test]
+    fn unknown_address_family_round_trips_as_opaque() {
+        let payload = vec![AF_PACKET, 0x00, 0xde, 0xad, 0xbe, 0xef];
+        let header = netlink_header(SOCK_DIAG_BY_FAMILY, 0);
+
+        let parsed = SockDiagMessage::deserialize(&header, &payload).unwrap();
+        assert!(matches!(parsed, SockDiagMessage::Other(_)));
+        assert_eq!(parsed.message_type(), SOCK_DIAG_BY_FAMILY);
+        assert_eq!(emit(&parsed), payload);
     }
 }
