@@ -62,6 +62,13 @@ impl Parseable<[u8]> for UnixResponseHeader {
                     UNIX_RESPONSE_HEADER_LEN,
                 )
             })?;
+        if raw.family != AF_UNIX {
+            return Err(format!(
+                "unsupported address family {}: expected AF_UNIX ({AF_UNIX})",
+                raw.family
+            )
+            .into());
+        }
 
         Ok(Self {
             kind: raw.kind,

@@ -106,6 +106,13 @@ impl Parseable<[u8]> for UnixRequest {
                     size_of::<UnixRequestBuffer>(),
                 )
             })?;
+        if raw.family != AF_UNIX {
+            return Err(format!(
+                "unsupported address family {}: expected AF_UNIX ({AF_UNIX})",
+                raw.family
+            )
+            .into());
+        }
 
         Ok(Self {
             state_flags: StateFlags::from_bits_retain(raw.state_flags),
