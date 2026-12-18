@@ -72,6 +72,11 @@ pub struct UnixRequest {
     /// This is an opaque identifiers that could be used to specify an
     /// individual socket.
     pub cookie: SocketCookie,
+    /// Bytes following the fixed `unix_diag_req` header.
+    ///
+    /// The kernel accepts and ignores trailing request payload data today.
+    /// Retain it verbatim for lossless decoding and re-emission.
+    pub remains: Vec<u8>,
 }
 
 impl UnixRequest {
@@ -82,6 +87,7 @@ impl UnixRequest {
             inode: 0,
             show_flags: ShowFlags::empty(),
             cookie: SocketCookie::ZERO,
+            remains: Vec::new(),
         }
     }
 
@@ -106,6 +112,12 @@ impl UnixRequest {
     /// Set the opaque socket cookie.
     pub const fn with_cookie(mut self, cookie: SocketCookie) -> Self {
         self.cookie = cookie;
+        self
+    }
+
+    /// Replace the raw bytes following the fixed request header.
+    pub fn with_remains(mut self, remains: Vec<u8>) -> Self {
+        self.remains = remains;
         self
     }
 }
@@ -151,8 +163,8 @@ bitflags! {
 
 impl Parseable<[u8]> for UnixRequest {
     fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
-        let (raw, _) =
-            UnixRequestBuffer::ref_from_prefix(payload).map_err(|_| {
+        let (raw, remains) = UnixRequestBuffer::ref_from_prefix(payload)
+            .map_err(|_| {
                 DecodeError::buffer_too_small(
                     payload.len(),
                     size_of::<UnixRequestBuffer>(),
@@ -186,6 +198,7 @@ impl Parseable<[u8]> for UnixRequest {
             inode: raw.inode,
             show_flags: ShowFlags::from_bits_retain(raw.show_flags),
             cookie: SocketCookie::new(raw.cookie),
+            remains: remains.to_vec(),
         })
     }
 }
@@ -208,6 +221,7 @@ impl Emitable for UnixRequest {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = UnixRequestBuffer::from(self);
         append_bytes(out, raw.as_bytes());
+        append_bytes(out, &self.remains);
         Ok(())
     }
 }

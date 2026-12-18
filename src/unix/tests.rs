@@ -24,6 +24,7 @@ lazy_static! {
         inode: 0x1234,
         show_flags: ShowFlags::PEER,
         cookie: SocketCookie::NO_COOKIE,
+        remains: Vec::new(),
     };
 }
 
@@ -298,21 +299,37 @@ fn pending_connections_round_trip() {
 
 #[test]
 fn parse_uid_request_from_nlmon_capture() {
-    // nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
-    // (netlink header removed).
-    let payload = vec![
-        0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xb8, 0x1d, 0x03, 0x00,
-        0x40, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-    ];
+    let payload = UNIX_UID_REQUEST_CAPTURE;
 
-    let parsed = UnixRequest::parse(&payload).unwrap();
+    let parsed = UnixRequest::parse(payload).unwrap();
     assert_eq!(parsed.state_flags.bits(), 0xffff_ffff);
     assert_eq!(parsed.show_flags, ShowFlags::UID);
     assert_eq!(parsed.cookie, SocketCookie::NO_COOKIE);
+    assert!(parsed.remains.is_empty());
 
     let mut buf = Vec::new();
     parsed.emit(&mut buf).unwrap();
     assert_eq!(buf, payload);
+}
+
+// nlmon capture on Linux 7.3.9 of a request for `UNIX_DIAG_UID`
+// (netlink header removed).
+const UNIX_UID_REQUEST_CAPTURE: &[u8] = &[
+    0x01, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xb8, 0x1d, 0x03, 0x00,
+    0x40, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+];
+
+#[test]
+fn unix_request_preserves_trailing_payload_bytes() {
+    let mut payload = UNIX_UID_REQUEST_CAPTURE.to_vec();
+    payload.extend_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+
+    let parsed = UnixRequest::parse(&payload).unwrap();
+    assert_eq!(parsed.remains, [0xde, 0xad, 0xbe, 0xef]);
+
+    let mut emitted = Vec::new();
+    parsed.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, payload);
 }
 
 #[test]
@@ -441,9 +458,11 @@ fn unix_request_header_response_and_value_builders_work() {
         .with_state_flags(StateFlags::LISTEN)
         .with_inode(5)
         .with_show_flags(ShowFlags::NAME | ShowFlags::VFS)
-        .with_cookie(SocketCookie::new([1; 8]));
+        .with_cookie(SocketCookie::new([1; 8]))
+        .with_remains(vec![0xaa, 0xbb]);
     assert_eq!(request.inode, 5);
     assert_eq!(request.cookie, SocketCookie::new([1; 8]));
+    assert_eq!(request.remains, [0xaa, 0xbb]);
     assert!(request.show_flags.contains(ShowFlags::VFS));
 
     let header = UnixResponseHeader::new(
