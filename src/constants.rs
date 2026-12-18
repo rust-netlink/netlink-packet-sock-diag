@@ -274,6 +274,10 @@ pub const TCPI_OPT_ECN: u8 = 8;
 pub const TCPI_OPT_ECN_SEEN: u8 = 16;
 /// SYN-ACK acked data in SYN sent or rcvd
 pub const TCPI_OPT_SYN_DATA: u8 = 32;
+/// Microsecond timestamp resolution is in use.
+pub const TCPI_OPT_USEC_TS: u8 = 64;
+/// Socket is a child created from a Fast Open option on SYN.
+pub const TCPI_OPT_TFO_CHILD: u8 = 128;
 
 /// Shutdown state of a socket. A socket shut down with `SHUT_RD` can
 /// no longer receive data. See also `man 2 shutdown`.
