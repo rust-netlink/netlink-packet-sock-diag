@@ -61,6 +61,19 @@ fn emit_udp_req() {
     assert_eq!(&buf[..], &REQ_UDP_BUF[..]);
 }
 
+#[test]
+fn parse_udp_req_preserves_unknown_state_bits() {
+    let mut payload = REQ_UDP_BUF;
+    payload[4..8].copy_from_slice(&0x3fff_u32.to_ne_bytes());
+
+    let parsed = InetRequest::parse(&payload[..]).unwrap();
+    assert_eq!(parsed.states.bits(), 0x3fff);
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
 lazy_static! {
     static ref RESP_TCP: InetResponse = InetResponse {
         header: InetResponseHeader {

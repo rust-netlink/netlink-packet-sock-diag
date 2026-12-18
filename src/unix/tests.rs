@@ -157,6 +157,21 @@ fn emit_socket_info() {
     assert_eq!(&buf[..], &SOCKET_INFO_BUF[..]);
 }
 
+#[test]
+fn parse_socket_info_preserves_unknown_flag_bits() {
+    let mut payload = SOCKET_INFO_BUF;
+    payload[4..8].copy_from_slice(&0x3fff_u32.to_ne_bytes());
+    payload[12..16].copy_from_slice(&0xffff_ffff_u32.to_ne_bytes());
+
+    let parsed = UnixRequest::parse(&payload[..]).unwrap();
+    assert_eq!(parsed.state_flags.bits(), 0x3fff);
+    assert_eq!(parsed.show_flags.bits(), 0xffff_ffff);
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
 lazy_static! {
     static ref ABSTRACT_ADDRESS: UnixResponse = UnixResponse {
         header: UnixResponseHeader {
