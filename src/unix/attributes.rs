@@ -7,8 +7,9 @@ use std::{
 };
 
 use netlink_packet_core::{
-    append_u32, parse_u32, parse_u8, DecodeError, DefaultNla, EmitWriter,
-    Emitable, ErrorContext, Nla, NlaBuffer, Parseable,
+    append_bytes, append_u32, parse_u32, parse_u8, DecodeError, DefaultNla,
+    EmitWriter, Emitable, EncodeError, EncodeErrorKind, ErrorContext, Nla,
+    NlaBuffer, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -17,7 +18,6 @@ use crate::{
     types::{NlaFlags, ShutdownFlags},
 };
 
-use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(Debug, Eq, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum UnixDiagName {
@@ -239,180 +239,158 @@ impl Emitable for Vfs {
     }
 }
 
-#[derive(
-    Debug,
-    PartialEq,
-    Eq,
-    Clone,
-    FromBytes,
-    IntoBytes,
-    KnownLayout,
-    Immutable,
-    Unaligned,
-)]
-#[repr(C, packed)]
-pub(crate) struct MemInfoBuffer {
-    unused_sk_rmem_alloc: u32,
-    so_rcvbuf: u32,
-    unused_sk_wmem_queued: u32,
-    max_datagram_size: u32,
-    unused_sk_fwd_alloc: u32,
-    alloc: u32,
-    unused_sk_optmem: u32,
-    unused_backlog: u32,
-    unused_drops: u32,
-}
-
-/// # Warning
+/// Socket memory counters reported by `UNIX_DIAG_MEMINFO`.
 ///
-/// I don't have a good understanding of the Unix Domain Sockets, thus
-/// take the following documentation with a *huge* grain of salt.
-///
-/// # Documentation
-///
-/// ## `UNIX_DIAG_MEMINFO` vs `INET_DIAG_SK_MEMINFO`
-///
-/// `MemInfo` represent an `UNIX_DIAG_MEMINFO` NLA. This NLA has the
-/// same structure than `INET_DIAG_SKMEMINFO`, but since Unix sockets
-/// don't actually use the network stack, many fields are not relevant
-/// and are always set to 0. According to iproute2 commit
-/// [51ff9f2453d066933f24170f0106a7deeefa02d9](https://patchwork.ozlabs.org/patch/222700/), only three attributes can have non-zero values.
-///
-/// ## Particularities of UNIX sockets
-///
-/// One particularity of UNIX sockets is that they don't really have a
-/// send queue: when sending data, the kernel finds the destination
-/// socket and enqueues the data directly in its receive queue (which
-/// [see also this StackOverflow
-/// answer](https://stackoverflow.com/questions/9644251/how-do-unix-domain-sockets-differentiate-between-multiple-clients)). For
-/// instance in `unix_dgram_sendmsg()` in `net/unix/af_unix.c` we
-/// have:
-///
-/// ```c
-/// // `other` refers to the peer socket here
-/// skb_queue_tail(&other->sk_receive_queue, skb);
-/// ```
-///
-/// Another particularity is that the kernel keeps track of the memory
-/// using the sender's `sock.sk_wmem_alloc` attribute. The receiver's
-/// `sock.sk_rmem_alloc` is always zero. Memory is allocated when data
-/// is written to a socket, and is reclaimed when the data is read
-/// from the peer's socket.
-///
-/// Last but not least, the way unix sockets handle incoming
-/// connection differs from the TCP sockets. For TCP sockets, the
-/// queue used to store pending connections is
-/// `sock.sk_ack_backlog`. But UNIX sockets use the receive queue to
-/// store them. They can do that because a listening socket only
-/// receive connections, they do not receive actual data from other
-/// socket, so there is no ambiguity about the nature of the data
-/// stored in the receive queue.
-// /// We can see that in `unix_stream_sendmsg()` for instance we have
-// /// the follownig function calls:
-// ///
-// /// ```
-// /// unix_stream_sendmsg()
-// ///     -> sock_alloc_send_pskb()
-// ///     -> skb_set_owner_w()
-// ///     -> refcount_add(size, &sk->sk_wmem_alloc);
-// /// ```
+/// This uses the same nine-word `SK_MEMINFO_*` layout as
+/// `INET_DIAG_SKMEMINFO`. The backlog and drops words were added in later
+/// kernels and are retained as optional fields.
 #[derive(Debug, PartialEq, Eq, Copy, Clone, Default)]
 #[non_exhaustive]
 pub struct MemInfo {
-    /// Value of `SO_RCVBUF`, although it does not have any effect on
-    /// Unix Domain Sockets. As per `man unix(7)`:
+    /// Value of `sk_rmem_alloc`; often zero for Unix sockets because queued
+    /// datagrams are accounted to the sending socket.
+    pub sk_rmem_alloc: u32,
+    /// Value of `sk_rcvbuf` (`SO_RCVBUF`, which has no effect on Unix
+    /// sockets).
+    pub sk_rcvbuf: u32,
+    /// Value of `sk_wmem_alloc`, including `sk_buff` overhead for data
+    /// queued on peer sockets.
+    pub sk_wmem_alloc: u32,
+    /// Raw `sk_sndbuf` value (`SO_SNDBUF`). The usable datagram payload is
+    /// 32 bytes smaller; see [`UnixResponse::max_datagram_size`].
     ///
-    /// > The `SO_SNDBUF` socket option does have an effect for UNIX
-    /// > domain sockets, but the `SO_RCVBUF` option does not.
-    ///
-    /// This attribute corresponds to `sock.sk_rcvbuf` in the kernel.
-    pub so_rcvbuf: u32,
-    /// Maximum size in in bytes of a datagram, as set by
-    /// `SO_SNDBUF`. As per `man unix(7)`:
-    ///
-    /// > For datagram sockets, the `SO_SNDBUF` value imposes an upper
-    /// > limit on the size of outgoing datagrams. This limit is
-    /// > calculated as the doubled (see `socket(7)`) option value
-    /// > less 32 bytes used for overhead.
-    ///
-    /// This attribute corresponds to `sock.sk_sndbuf` in the kernel.
-    pub max_datagram_size: u32,
-    /// Memory currently allocated for the data sent but not yet read
-    /// from the receiving socket(s). The memory is tracked using the
-    /// sending socket `sock.sk_wmem_queued` attribute in the kernel.
-    ///
-    /// Note that this quantity is a little larger than the actual
-    /// data being sent because it takes into account the overhead of
-    /// the `sk_buff`s used internally:
-    ///
-    /// ```c
-    /// /* in net/core/sock.c, sk_wmem_alloc is set in
-    ///    skb_set_owner_w() with: */
-    /// refcount_add(skb->truesize, &sk->sk_wmem_alloc);
-    ///
-    /// /* truesize is set by __alloc_skb() in net/core/skbuff.c
-    ///    by: */
-    /// skb->truesize = SKB_TRUESIZE(size);
-    ///
-    /// /* and SKB_TRUESIZE is defined as: */
-    /// #define SKB_TRUESIZE(X) ((X) +                        \
-    ///     SKB_DATA_ALIGN(sizeof(struct sk_buff)) +          \
-    ///     SKB_DATA_ALIGN(sizeof(struct skb_shared_info)))
-    /// ```
-    pub alloc: u32,
+    /// [`UnixResponse::max_datagram_size`]: crate::unix::UnixResponse::max_datagram_size
+    pub sk_sndbuf: u32,
+    /// Value of `sk_forward_alloc`.
+    pub sk_forward_alloc: u32,
+    /// Value of `sk_wmem_queued`.
+    pub sk_wmem_queued: u32,
+    /// Value of `sk_omem_alloc`, used for socket options and similar
+    /// allocations.
+    pub sk_optmem: u32,
+    /// Optional eighth word reporting the socket backlog length.
+    pub backlog_queue_length: Option<u32>,
+    /// Optional ninth word reporting dropped packets.
+    pub drops: Option<u32>,
 }
 
 impl MemInfo {
-    /// Construct Unix memory information from the three fields the kernel
-    /// exposes for Unix-domain sockets.
+    const WORDS_WITHOUT_BACKLOG: usize = 7;
+    const WORDS_WITH_BACKLOG: usize = 8;
+    const WORDS_WITH_DROPS: usize = 9;
+
+    /// Construct memory information from the three fields most relevant to
+    /// Unix-domain sockets.
     pub const fn new(
-        so_rcvbuf: u32,
-        max_datagram_size: u32,
-        alloc: u32,
+        sk_rcvbuf: u32,
+        sk_sndbuf: u32,
+        sk_wmem_queued: u32,
     ) -> Self {
         Self {
-            so_rcvbuf,
-            max_datagram_size,
-            alloc,
+            sk_rmem_alloc: 0,
+            sk_rcvbuf,
+            sk_wmem_alloc: 0,
+            sk_sndbuf,
+            sk_forward_alloc: 0,
+            sk_wmem_queued,
+            sk_optmem: 0,
+            backlog_queue_length: None,
+            drops: None,
         }
+    }
+
+    /// Set the optional eighth `SK_MEMINFO_BACKLOG` word.
+    pub const fn with_backlog_queue_length(
+        mut self,
+        backlog_queue_length: u32,
+    ) -> Self {
+        self.backlog_queue_length = Some(backlog_queue_length);
+        self
+    }
+
+    /// Set the optional ninth `SK_MEMINFO_DROPS` word.
+    pub const fn with_drops(mut self, drops: u32) -> Self {
+        self.drops = Some(drops);
+        self
     }
 
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
-        let (raw, _) =
-            MemInfoBuffer::ref_from_prefix(payload).map_err(|_| {
-                DecodeError::buffer_too_small(
-                    payload.len(),
-                    size_of::<MemInfoBuffer>(),
-                )
-            })?;
-        Ok(Self {
-            so_rcvbuf: raw.so_rcvbuf,
-            max_datagram_size: raw.max_datagram_size,
-            alloc: raw.alloc,
-        })
-    }
-}
-
-impl From<&MemInfo> for MemInfoBuffer {
-    fn from(value: &MemInfo) -> Self {
-        Self {
-            unused_sk_rmem_alloc: 0,
-            so_rcvbuf: value.so_rcvbuf,
-            unused_sk_wmem_queued: 0,
-            max_datagram_size: value.max_datagram_size,
-            unused_sk_fwd_alloc: 0,
-            alloc: value.alloc,
-            unused_sk_optmem: 0,
-            unused_backlog: 0,
-            unused_drops: 0,
+        let expected_lengths = [
+            Self::WORDS_WITHOUT_BACKLOG * size_of::<u32>(),
+            Self::WORDS_WITH_BACKLOG * size_of::<u32>(),
+            Self::WORDS_WITH_DROPS * size_of::<u32>(),
+        ];
+        if !expected_lengths.contains(&payload.len()) {
+            return Err(DecodeError::from(format!(
+                "invalid UNIX_DIAG_MEMINFO length {}: expected {}, {}, or \
+                 {} bytes",
+                payload.len(),
+                expected_lengths[0],
+                expected_lengths[1],
+                expected_lengths[2],
+            )));
         }
+        let (words, remainder) = payload.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(DecodeError::from(
+                "UNIX_DIAG_MEMINFO is not word-aligned",
+            ));
+        }
+        let word = |index: usize| -> Result<u32, DecodeError> {
+            words
+                .get(index)
+                .copied()
+                .map(u32::from_ne_bytes)
+                .ok_or_else(|| {
+                    DecodeError::buffer_too_small(
+                        payload.len(),
+                        (index + 1) * size_of::<u32>(),
+                    )
+                })
+        };
+        Ok(Self {
+            sk_rmem_alloc: word(0)?,
+            sk_rcvbuf: word(1)?,
+            sk_wmem_alloc: word(2)?,
+            sk_sndbuf: word(3)?,
+            sk_forward_alloc: word(4)?,
+            sk_wmem_queued: word(5)?,
+            sk_optmem: word(6)?,
+            backlog_queue_length: if words.len() >= Self::WORDS_WITH_BACKLOG {
+                Some(word(7)?)
+            } else {
+                None
+            },
+            drops: if words.len() >= Self::WORDS_WITH_DROPS {
+                Some(word(8)?)
+            } else {
+                None
+            },
+        })
     }
 }
 
 impl Emitable for MemInfo {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        let raw = MemInfoBuffer::from(self);
-        append_bytes(out, raw.as_bytes());
+        if self.drops.is_some() && self.backlog_queue_length.is_none() {
+            return Err(EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                "SK_MEMINFO drops cannot be emitted without backlog",
+            ));
+        }
+        append_u32(out, self.sk_rmem_alloc);
+        append_u32(out, self.sk_rcvbuf);
+        append_u32(out, self.sk_wmem_alloc);
+        append_u32(out, self.sk_sndbuf);
+        append_u32(out, self.sk_forward_alloc);
+        append_u32(out, self.sk_wmem_queued);
+        append_u32(out, self.sk_optmem);
+        if let Some(backlog) = self.backlog_queue_length {
+            append_u32(out, backlog);
+        }
+        if let Some(drops) = self.drops {
+            append_u32(out, drops);
+        }
         Ok(())
     }
 }
