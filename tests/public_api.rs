@@ -41,7 +41,7 @@ use netlink_packet_sock_diag::{
     unix::{
         attributes::{
             MemInfo as UnixMemInfo, UnixDiagAttribute, UnixDiagAttributeValue,
-            UnixDiagName, Vfs,
+            UnixDiagName, UnixDiagRqLen, Vfs,
         },
         ShowFlags, UnixRequest, UnixResponse, UnixResponseHeader,
     },
@@ -659,6 +659,10 @@ fn public_unix_messages_and_attributes_round_trip() {
         .with_backlog_queue_length(7)
         .with_drops(8);
     assert_eq!(UnixMemInfo::parse(&emit(&mem_info)).unwrap(), mem_info);
+    let rq_len = UnixDiagRqLen::new(5, 6);
+    assert_eq!(rq_len.receive_queue, 5);
+    assert_eq!(rq_len.send_queue, 6);
+    assert_eq!(UnixDiagRqLen::parse(&emit(&rq_len)).unwrap(), rq_len);
 
     let values = vec![
         UnixDiagAttributeValue::Name(UnixDiagName::pathname("/tmp/socket")),
@@ -668,7 +672,7 @@ fn public_unix_messages_and_attributes_round_trip() {
         UnixDiagAttributeValue::Vfs(vfs),
         UnixDiagAttributeValue::Peer(300),
         UnixDiagAttributeValue::PendingConnections(vec![11, 22]),
-        UnixDiagAttributeValue::ReceiveQueueLength(5, 6),
+        UnixDiagAttributeValue::ReceiveQueueLength(rq_len),
         UnixDiagAttributeValue::MemInfo(mem_info),
         UnixDiagAttributeValue::Shutdown(
             ShutdownFlags::RECEIVE | ShutdownFlags::from_bits_retain(0x80),
@@ -722,7 +726,10 @@ fn public_unix_messages_and_attributes_round_trip() {
         .with_cookie(SocketCookie::new([3; 8]));
     let established =
         UnixResponse::new(established_header).with_attributes(vec![
-            UnixDiagAttributeValue::ReceiveQueueLength(77, 88).into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
+                77, 88,
+            ))
+            .into(),
         ]);
     assert_eq!(established.number_of_pending_connections(), None);
     assert_eq!(established.max_number_of_pending_connections(), None);

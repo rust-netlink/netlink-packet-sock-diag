@@ -243,8 +243,8 @@ pub const UDIAG_SHOW_ICONS: u32 = 1 << UNIX_DIAG_ICONS;
 /// - for listening socket: the number of pending connections, and the backlog
 ///   length (which equals to the value passed as the second argument to
 ///   `listen(2)`).
-/// - for established sockets: the amount of data in incoming queue, and the
-///   amount of memory available for sending
+/// - for non-listening sockets: the amount of data in incoming queue, and the
+///   outgoing data memory accounting.
 pub const UDIAG_SHOW_RQLEN: u32 = 1 << UNIX_DIAG_RQLEN;
 /// The attribute reported in answer to this request is
 /// `UNIX_DIAG_MEMINFO` which shows memory information about the

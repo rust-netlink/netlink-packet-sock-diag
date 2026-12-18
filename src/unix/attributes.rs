@@ -121,6 +121,51 @@ impl Emitable for UnixDiagName {
     }
 }
 
+/// Decoded `struct unix_diag_rqlen` payload.
+///
+/// The two words retain the UAPI names and interpretation changes with the
+/// socket state. For a listening socket, [`Self::receive_queue`] is the
+/// pending-connection count and [`Self::send_queue`] is the `listen(2)`
+/// backlog limit. For other sockets, they report the receive queue length
+/// and outgoing data memory accounting respectively.
+#[derive(Debug, Eq, PartialEq, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct UnixDiagRqLen {
+    /// `udiag_rqueue`
+    pub receive_queue: u32,
+    /// `udiag_wqueue`
+    pub send_queue: u32,
+}
+
+impl UnixDiagRqLen {
+    /// Construct from the two UAPI words.
+    pub const fn new(receive_queue: u32, send_queue: u32) -> Self {
+        Self {
+            receive_queue,
+            send_queue,
+        }
+    }
+
+    /// Parse an eight-byte `UNIX_DIAG_RQLEN` payload.
+    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        if payload.len() != 8 {
+            return Err(DecodeError::from("invalid UNIX_DIAG_RQLEN"));
+        }
+        Ok(Self {
+            receive_queue: parse_u32(&payload[..4])?,
+            send_queue: parse_u32(&payload[4..])?,
+        })
+    }
+}
+
+impl Emitable for UnixDiagRqLen {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        append_u32(out, self.receive_queue);
+        append_u32(out, self.send_queue);
+        Ok(())
+    }
+}
+
 /// A Unix-domain sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, Eq, PartialEq, Clone)]
 #[non_exhaustive]
@@ -179,30 +224,10 @@ pub enum UnixDiagAttributeValue {
     /// attribute is reported for listening sockets only. This
     /// attribute is known as `UNIX_DIAG_ICONS` in the kernel.
     PendingConnections(Vec<u32>),
-    /// This attribute corresponds to the `UNIX_DIAG_RQLEN`. Actual meaning of
-    /// this attribute differs depending on the type of socket.
-    ///
-    /// For **listening** sockets:
-    ///
-    /// - the first the number is the number of pending connections. It should
-    ///   be equal to [`UnixDiagAttributeValue::PendingConnections`] value's
-    ///   length.
-    /// - the second number is the backlog queue maximum length, which equals
-    ///   to the value passed as the second argument to `listen(2)`
-    ///
-    /// For other sockets:
-    ///
-    /// - the first number is the amount of data in receive queue (**note**: I
-    ///   am not sure if it is the actual amount of data or the amount of
-    ///   memory allocated. The two might differ because of memory allocation
-    ///   strategies: more memory than strictly necessary may be allocated for
-    ///   a given `sk_buff`)
-    /// - the second number is the memory used by outgoing data. Note that
-    ///   strictly UNIX sockets don't have a send queue, since the data they
-    ///   send is directly written into the destination socket receive queue.
-    ///   But the memory allocated for this data is still counted from the
-    ///   sender point of view.
-    ReceiveQueueLength(u32, u32),
+    /// Receive and outgoing queue information reported by
+    /// `UNIX_DIAG_RQLEN`. See [`UnixDiagRqLen`] for the state-dependent
+    /// interpretation.
+    ReceiveQueueLength(UnixDiagRqLen),
     /// Socket memory information. See [`MemInfo`] for more details.
     MemInfo(MemInfo),
     /// Shutdown state reported by `sk_shutdown`.
@@ -460,10 +485,7 @@ impl UnixDiagAttributeValue {
                     append_u32(out, *v);
                 }
             }
-            ReceiveQueueLength(v1, v2) => {
-                append_u32(out, *v1);
-                append_u32(out, *v2);
-            }
+            ReceiveQueueLength(value) => value.emit_nested(out)?,
             MemInfo(value) => value.emit_nested(out)?,
             Shutdown(value) => out.push(value.bits()),
             Uid(value) => append_u32(out, *value),
@@ -479,7 +501,7 @@ impl UnixDiagAttributeValue {
             Vfs(_) => UNIX_DIAG_VFS,
             Peer(_) => UNIX_DIAG_PEER,
             PendingConnections(_) => UNIX_DIAG_ICONS,
-            ReceiveQueueLength(_, _) => UNIX_DIAG_RQLEN,
+            ReceiveQueueLength(_) => UNIX_DIAG_RQLEN,
             MemInfo(_) => UNIX_DIAG_MEMINFO,
             Shutdown(_) => UNIX_DIAG_SHUTDOWN,
             Uid(_) => UNIX_DIAG_UID,
@@ -515,15 +537,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttributeValue {
                         .collect::<Result<Vec<_>, _>>()?,
                 )
             }
-            UNIX_DIAG_RQLEN => {
-                if payload.len() != 8 {
-                    return Err(DecodeError::from("invalid UNIX_DIAG_RQLEN"));
-                }
-                Self::ReceiveQueueLength(
-                    parse_u32(&payload[..4])?,
-                    parse_u32(&payload[4..])?,
-                )
-            }
+            UNIX_DIAG_RQLEN => Self::ReceiveQueueLength(
+                UnixDiagRqLen::parse(payload)
+                    .context("invalid UNIX_DIAG_RQLEN value")?,
+            ),
             UNIX_DIAG_MEMINFO => {
                 let err = "invalid UNIX_DIAG_MEMINFO value";
                 Self::MemInfo(MemInfo::parse(payload).context(err)?)
