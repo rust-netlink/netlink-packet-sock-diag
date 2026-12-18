@@ -83,6 +83,9 @@ let request = UnixRequest::new()
     .with_show_flags(ShowFlags::NAME | ShowFlags::VFS | ShowFlags::RQLEN);
 ```
 
+Trailing bytes after the fixed `unix_diag_req` header are retained in
+`UnixRequest::remains` and re-emitted unchanged.
+
 Inet requests can append typed `INET_DIAG_REQ_BYTECODE`,
 `INET_DIAG_REQ_SK_BPF_STORAGES`, and `INET_DIAG_REQ_PROTOCOL` attributes
 with `InetRequest::with_attributes` or `InetRequest::push_attribute`.

@@ -645,12 +645,15 @@ fn public_unix_messages_and_attributes_round_trip() {
         )
         .with_inode(123)
         .with_show_flags(ShowFlags::NAME | ShowFlags::VFS | ShowFlags::ICONS)
-        .with_cookie(SocketCookie::NO_COOKIE);
+        .with_cookie(SocketCookie::NO_COOKIE)
+        .with_remains(vec![0xaa, 0xbb]);
     assert_eq!(request.inode, 123);
     assert_eq!(request.cookie, SocketCookie::NO_COOKIE);
+    assert_eq!(request.remains, [0xaa, 0xbb]);
     assert_payload_round_trip(&request);
     let default_request = UnixRequest::default();
     assert_eq!(default_request.cookie, SocketCookie::ZERO);
+    assert!(default_request.remains.is_empty());
     assert_payload_round_trip(&default_request);
 
     let vfs = Vfs::new(123, 456);
