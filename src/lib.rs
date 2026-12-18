@@ -44,6 +44,6 @@ pub use self::{
         UNIX_DIAG_RQLEN, UNIX_DIAG_SHUTDOWN, UNIX_DIAG_UID, UNIX_DIAG_VFS,
     },
     message::{SockDiagDestroy, SockDiagMessage},
-    types::{AddressFamily, ShutdownFlags, SocketKind, SocketState},
+    types::{AddressFamily, NlaFlags, ShutdownFlags, SocketKind, SocketState},
 };
 pub use netlink_packet_core::IpProtocol;

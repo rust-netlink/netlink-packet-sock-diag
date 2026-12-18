@@ -8,11 +8,14 @@ use std::{
 
 use netlink_packet_core::{
     append_u32, parse_u32, parse_u8, DecodeError, DefaultNla, EmitWriter,
-    Emitable, ErrorContext, NlaBuffer, Parseable,
+    Emitable, ErrorContext, Nla, NlaBuffer, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::{constants::*, types::ShutdownFlags};
+use crate::{
+    constants::*,
+    types::{NlaFlags, ShutdownFlags},
+};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(Debug, Eq, PartialEq, Clone)]
@@ -59,8 +62,40 @@ impl Emitable for UnixDiagName {
     }
 }
 
+/// A Unix-domain sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, Eq, PartialEq, Clone)]
-pub enum UnixDiagAttribute {
+pub struct UnixDiagAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// The decoded attribute payload.
+    pub value: UnixDiagAttributeValue,
+}
+
+impl UnixDiagAttribute {
+    /// Construct an attribute with no NLA flags.
+    pub const fn new(value: UnixDiagAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set flags on the netlink attribute type word.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl From<UnixDiagAttributeValue> for UnixDiagAttribute {
+    fn from(value: UnixDiagAttributeValue) -> Self {
+        Self::new(value)
+    }
+}
+
+/// The decoded value of a Unix-domain sock-diag attribute.
+#[derive(Debug, Eq, PartialEq, Clone)]
+pub enum UnixDiagAttributeValue {
     /// Name to which the socket was bound. This attribute is known as
     /// `UNIX_DIAG_NAME` in the kernel.
     Name(UnixDiagName),
@@ -83,7 +118,8 @@ pub enum UnixDiagAttribute {
     /// For **listening** sockets:
     ///
     /// - the first the number is the number of pending connections. It should
-    ///   be equal to [`UnixDiagAttribute::PendingConnections`] value's length.
+    ///   be equal to [`UnixDiagAttributeValue::PendingConnections`] value's
+    ///   length.
     /// - the second number is the backlog queue maximum length, which equals
     ///   to the value passed as the second argument to `listen(2)`
     ///
@@ -329,31 +365,41 @@ impl Emitable for MemInfo {
 
 impl netlink_packet_core::Nla for UnixDiagAttribute {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        use self::UnixDiagAttribute::*;
-        match *self {
-            Name(ref s) => s.emit_nested(out)?,
-            Vfs(ref value) => value.emit_nested(out)?,
-            Peer(value) => append_u32(out, value),
-            PendingConnections(ref values) => {
+        self.value.emit_value(out)
+    }
+
+    fn kind(&self) -> u16 {
+        self.value.kind() | self.flags.bits()
+    }
+}
+
+impl UnixDiagAttributeValue {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        use self::UnixDiagAttributeValue::*;
+        match self {
+            Name(s) => s.emit_nested(out)?,
+            Vfs(value) => value.emit_nested(out)?,
+            Peer(value) => append_u32(out, *value),
+            PendingConnections(values) => {
                 for v in values.iter() {
                     append_u32(out, *v);
                 }
             }
             ReceiveQueueLength(v1, v2) => {
-                append_u32(out, v1);
-                append_u32(out, v2);
+                append_u32(out, *v1);
+                append_u32(out, *v2);
             }
-            MemInfo(ref value) => value.emit_nested(out)?,
+            MemInfo(value) => value.emit_nested(out)?,
             Shutdown(value) => out.push(value.bits()),
-            Uid(value) => append_u32(out, value),
-            Other(ref attr) => return attr.emit_value(out),
+            Uid(value) => append_u32(out, *value),
+            Other(attr) => return attr.emit_value(out),
         }
         Ok(())
     }
 
     fn kind(&self) -> u16 {
-        use self::UnixDiagAttribute::*;
-        match *self {
+        use self::UnixDiagAttributeValue::*;
+        match self {
             Name(_) => UNIX_DIAG_NAME,
             Vfs(_) => UNIX_DIAG_VFS,
             Peer(_) => UNIX_DIAG_PEER,
@@ -362,12 +408,12 @@ impl netlink_packet_core::Nla for UnixDiagAttribute {
             MemInfo(_) => UNIX_DIAG_MEMINFO,
             Shutdown(_) => UNIX_DIAG_SHUTDOWN,
             Uid(_) => UNIX_DIAG_UID,
-            Other(ref attr) => attr.kind(),
+            Other(attr) => attr.kind(),
         }
     }
 }
 
-impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttribute {
+impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttributeValue {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
         Ok(match buf.kind_bare() {
@@ -416,10 +462,18 @@ impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttribute {
             UNIX_DIAG_UID => Self::Uid(
                 parse_u32(payload).context("invalid UNIX_DIAG_UID value")?,
             ),
-            kind => Self::Other(
-                DefaultNla::parse(buf)
-                    .context(format!("unknown NLA type {kind}"))?,
-            ),
+            _ => {
+                Self::Other(DefaultNla::new(buf.kind_bare(), payload.to_vec()))
+            }
         })
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let value = UnixDiagAttributeValue::parse(buf)
+            .context("failed to parse Unix diagnostic attribute")?;
+        Ok(Self { flags, value })
     }
 }

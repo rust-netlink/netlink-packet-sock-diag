@@ -3,6 +3,7 @@
 use std::fmt;
 
 use bitflags::bitflags;
+use netlink_packet_core::{NLA_F_NESTED, NLA_F_NET_BYTEORDER};
 
 use crate::constants::*;
 
@@ -429,9 +430,22 @@ bitflags! {
     }
 }
 
+bitflags! {
+    /// Flags encoded in the high bits of a netlink attribute type word.
+    #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+    pub struct NlaFlags: u16 {
+        /// `NLA_F_NESTED`: the attribute payload contains nested attributes.
+        const NESTED = NLA_F_NESTED;
+        /// `NLA_F_NET_BYTEORDER`: numeric values use network byte order.
+        const NET_BYTE_ORDER = NLA_F_NET_BYTEORDER;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AddressFamily, ShutdownFlags, SocketKind, SocketState};
+    use super::{
+        AddressFamily, NlaFlags, ShutdownFlags, SocketKind, SocketState,
+    };
     use crate::constants::*;
 
     #[test]
@@ -466,5 +480,12 @@ mod tests {
         assert!(flags.contains(ShutdownFlags::RECEIVE));
         assert!(flags.contains(ShutdownFlags::SEND));
         assert_eq!(flags.bits(), 0xff);
+    }
+
+    #[test]
+    fn nla_flags_round_trip_both_reserved_bits() {
+        let flags = NlaFlags::NESTED | NlaFlags::NET_BYTE_ORDER;
+        assert_eq!(flags.bits(), 0xc000);
+        assert_eq!(NlaFlags::from_bits_truncate(0xc002), flags);
     }
 }

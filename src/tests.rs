@@ -10,12 +10,14 @@ use netlink_packet_core::{
 use crate::{
     constants::*,
     inet::{
-        attributes::InetDiagAttribute as InetAttribute, InetResponse,
+        attributes::InetDiagAttributeValue as InetAttributeValue, InetResponse,
         InetResponseHeader, SocketCookie, SocketId, SocketIdV6, SocketState,
         Timer,
     },
     unix::{
-        attributes::{UnixDiagAttribute as UnixAttribute, UnixDiagName},
+        attributes::{
+            UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName,
+        },
         ShutdownFlags, SocketKind, UnixResponseHeader,
     },
     AddressFamily, SockDiagMessage,
@@ -105,14 +107,21 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             inode: 0x0003_1942,
         }
     );
+    assert!(attributes.iter().any(|attribute| {
+        attribute.value == InetAttributeValue::Shutdown(ShutdownFlags::empty())
+    }));
     assert!(
-        attributes.contains(&InetAttribute::Shutdown(ShutdownFlags::empty()))
+        attributes
+            .iter()
+            .any(|attribute| attribute.value
+                == InetAttributeValue::SkV6Only(true))
     );
-    assert!(attributes.contains(&InetAttribute::SkV6Only(true)));
     assert_eq!(
         attributes
             .iter()
-            .filter(|attribute| matches!(attribute, InetAttribute::Other(_)))
+            .filter(|attribute| {
+                matches!(attribute.value, InetAttributeValue::Other(_))
+            })
             .count(),
         2
     );
@@ -211,9 +220,9 @@ fn unix_pathname_response_from_nlmon_capture_round_trips() {
     }
     assert_eq!(response.number_of_pending_connections(), Some(0));
     assert_eq!(response.max_number_of_pending_connections(), Some(4));
-    assert!(response
-        .attributes
-        .contains(&UnixAttribute::Shutdown(ShutdownFlags::empty())));
+    assert!(response.attributes.iter().any(|attribute| {
+        attribute.value == UnixAttributeValue::Shutdown(ShutdownFlags::empty())
+    }));
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply for the controlled

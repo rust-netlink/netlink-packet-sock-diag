@@ -3,17 +3,19 @@
 use std::{net::Ipv4Addr, time::Duration};
 
 use lazy_static::lazy_static;
-use netlink_packet_core::{Emitable, Parseable};
+use netlink_packet_core::{
+    Emitable, Nla, NlaBuffer, Parseable, NLA_F_NESTED, NLA_F_NET_BYTEORDER,
+};
 
 use crate::{
     constants::*,
     inet::{
-        attributes::InetDiagAttribute, ExtensionFlags, InetRequest,
-        InetResponse, InetResponseHeader, IpProtocol, ShutdownFlags,
-        SocketCookie, SocketId, SocketIdV4, SocketIdV6, SocketState,
-        StateFlags, Timer,
+        attributes::{InetDiagAttribute, InetDiagAttributeValue},
+        ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
+        IpProtocol, ShutdownFlags, SocketCookie, SocketId, SocketIdV4,
+        SocketIdV6, SocketState, StateFlags, Timer,
     },
-    AddressFamily,
+    AddressFamily, NlaFlags,
 };
 
 lazy_static! {
@@ -96,7 +98,10 @@ lazy_static! {
                 ]),
             }),
         },
-        attributes: vec![InetDiagAttribute::Shutdown(ShutdownFlags::empty())],
+        attributes: vec![InetDiagAttributeValue::Shutdown(
+            ShutdownFlags::empty()
+        )
+        .into()],
     };
 }
 
@@ -243,4 +248,37 @@ fn socket_id_constructors_make_cookie_roles_explicit() {
     ));
     assert_eq!(exact.family(), AddressFamily::Inet6);
     assert_eq!(exact.cookie(), captured_cookie);
+}
+
+fn assert_nla_flag_round_trip(kind: u16, value: &[u8]) -> InetDiagAttribute {
+    let flags = NlaFlags::NESTED | NlaFlags::NET_BYTE_ORDER;
+    let type_word = kind | flags.bits();
+    let total_len = (4 + value.len() + 3) & !3;
+    let mut raw = vec![0u8; total_len];
+    raw[..2].copy_from_slice(&(4u16 + value.len() as u16).to_ne_bytes());
+    raw[2..4].copy_from_slice(&type_word.to_ne_bytes());
+    raw[4..4 + value.len()].copy_from_slice(value);
+
+    let buffer = NlaBuffer::new(&raw).unwrap();
+    let attribute = InetDiagAttribute::parse(&buffer).unwrap();
+    assert_eq!(attribute.flags, flags);
+    assert_eq!(attribute.kind(), type_word);
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, raw);
+    attribute
+}
+
+#[test]
+fn known_and_unknown_attributes_preserve_nla_flags() {
+    let known = assert_nla_flag_round_trip(INET_DIAG_SHUTDOWN, &[0]);
+    assert_eq!(
+        known.value,
+        InetDiagAttributeValue::Shutdown(ShutdownFlags::empty())
+    );
+
+    let unknown = assert_nla_flag_round_trip(0x1234, &[1, 2, 3]);
+    assert!(matches!(unknown.value, InetDiagAttributeValue::Other(_)));
+    assert_eq!(unknown.kind(), 0x1234 | NLA_F_NESTED | NLA_F_NET_BYTEORDER);
 }
