@@ -6,8 +6,7 @@ use netlink_packet_core::{
     NLM_F_REQUEST,
 };
 use netlink_packet_sock_diag::{
-    constants::*,
-    inet::{ExtensionFlags, InetRequest, SocketId, StateFlags},
+    inet::{ExtensionFlags, InetRequest, IpProtocol, SocketId, StateFlags},
     SockDiagMessage,
 };
 use netlink_sys::{Socket, SocketAddr};
@@ -22,7 +21,7 @@ fn main() {
     let packet = NetlinkMessage::new(
         nl_hdr,
         SockDiagMessage::InetRequest(InetRequest {
-            protocol: IPPROTO_TCP,
+            protocol: IpProtocol::Tcp,
             extensions: ExtensionFlags::empty(),
             states: StateFlags::all(),
             socket_id: SocketId::v4_dump(),

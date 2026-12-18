@@ -11,11 +11,11 @@ use crate::{
     constants::*,
     inet::{
         nlas::Nla as InetNla, InetResponse, InetResponseHeader, SocketCookie,
-        SocketId, SocketIdV6, Timer,
+        SocketId, SocketIdV6, SocketState, Timer,
     },
     unix::{
         nlas::{Nla as UnixNla, UnixDiagName},
-        UnixResponseHeader,
+        ShutdownFlags, SocketKind, UnixResponseHeader,
     },
     AddressFamily, SockDiagMessage,
 };
@@ -58,7 +58,7 @@ fn inet_request_from_nlmon_capture_round_trips() {
         panic!("expected an INET request");
     };
     assert_eq!(request.family(), AddressFamily::Inet);
-    assert_eq!(request.protocol, IPPROTO_TCP);
+    assert_eq!(request.protocol, crate::IpProtocol::Tcp);
     assert_eq!(request.states.bits(), 0x3fff);
 }
 
@@ -88,7 +88,7 @@ fn inet6_response_from_nlmon_capture_round_trips() {
     assert_eq!(
         header,
         InetResponseHeader {
-            state: TCP_LISTEN,
+            state: SocketState::Listen,
             timer: None,
             socket_id: SocketId::V6(SocketIdV6 {
                 source_port: 43210,
@@ -104,7 +104,7 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             inode: 0x0003_1942,
         }
     );
-    assert!(nlas.contains(&InetNla::Shutdown(0)));
+    assert!(nlas.contains(&InetNla::Shutdown(ShutdownFlags::empty())));
     assert!(nlas.contains(&InetNla::SkV6Only(true)));
     assert_eq!(
         nlas.iter()
@@ -155,7 +155,7 @@ fn timewait_response_from_nlmon_capture_round_trips() {
     let SockDiagMessage::InetResponse(response) = message else {
         panic!("expected an INET response");
     };
-    assert_eq!(response.header.state, TCP_TIME_WAIT);
+    assert_eq!(response.header.state, SocketState::TimeWait);
     assert_eq!(
         response.header.timer,
         Some(Timer::TimeWait {
@@ -190,8 +190,8 @@ fn unix_pathname_response_from_nlmon_capture_round_trips() {
     assert_eq!(
         response.header,
         UnixResponseHeader {
-            kind: SOCK_STREAM,
-            state: TCP_LISTEN,
+            kind: SocketKind::Stream,
+            state: SocketState::Listen,
             inode: 0x0003_1945,
             cookie: [0x0c, 0xb0, 0, 0, 0, 0, 0, 0],
         }
@@ -207,7 +207,9 @@ fn unix_pathname_response_from_nlmon_capture_round_trips() {
     }
     assert_eq!(response.number_of_pending_connection(), Some(0));
     assert_eq!(response.max_number_of_pending_connection(), Some(4));
-    assert!(response.nlas.contains(&UnixNla::Shutdown(0)));
+    assert!(response
+        .nlas
+        .contains(&UnixNla::Shutdown(ShutdownFlags::empty())));
 }
 
 // nlmon capture on Linux 7.3.9 of the kernel reply for the controlled

@@ -8,7 +8,8 @@ use crate::{
     constants::*,
     unix::{
         nlas::{MemInfo, Nla, UnixDiagName, Vfs},
-        ShowFlags, StateFlags, UnixRequest, UnixResponse, UnixResponseHeader,
+        ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
+        UnixRequest, UnixResponse, UnixResponseHeader,
     },
 };
 
@@ -35,15 +36,15 @@ static SOCKET_INFO_BUF: [u8; 24] = [
 lazy_static! {
     static ref LISTENING: UnixResponse = UnixResponse {
         header: UnixResponseHeader {
-            kind: SOCK_STREAM,
-            state: TCP_LISTEN,
+            kind: SocketKind::Stream,
+            state: SocketState::Listen,
             inode: 20238,
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
         nlas: smallvec![
             Nla::Name(UnixDiagName::Pathname("/tmp/.ICE-unix/1151".into())),
             Nla::ReceiveQueueLength(0, 128),
-            Nla::Shutdown(0),
+            Nla::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }
@@ -88,11 +89,31 @@ fn emit_listening() {
     assert_eq!(&buf[..], &LISTENING_BUF[..]);
 }
 
+#[test]
+fn unknown_kind_state_and_shutdown_bits_round_trip() {
+    let mut payload = LISTENING_BUF;
+    payload[1] = 0x7e;
+    payload[2] = 0x7f;
+    payload[56] = 0xff;
+
+    let parsed = UnixResponse::parse(&payload[..]).unwrap();
+    assert_eq!(parsed.header.kind, SocketKind::Other(0x7e));
+    assert_eq!(parsed.header.state, SocketState::Other(0x7f));
+    assert_eq!(
+        parsed.shutdown_state(),
+        Some(ShutdownFlags::from_bits_retain(0xff))
+    );
+
+    let mut buf = Vec::new();
+    parsed.emit(&mut buf).unwrap();
+    assert_eq!(&buf[..], &payload[..]);
+}
+
 lazy_static! {
     static ref ESTABLISHED: UnixResponse = UnixResponse {
         header: UnixResponseHeader {
-            kind: SOCK_STREAM,
-            state: TCP_ESTABLISHED,
+            kind: SocketKind::Stream,
+            state: SocketState::Established,
             inode: 31927,
             cookie: [0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
         },
@@ -100,7 +121,7 @@ lazy_static! {
             Nla::Name(UnixDiagName::Pathname("/run/user/1000/bus".into())),
             Nla::Peer(31062),
             Nla::ReceiveQueueLength(0, 0),
-            Nla::Shutdown(0),
+            Nla::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }
@@ -264,7 +285,7 @@ fn parse_uid_response_from_nlmon_capture() {
 
     let parsed = UnixResponse::parse(&payload).unwrap();
     assert_eq!(parsed.uid(), Some(1000));
-    assert_eq!(parsed.shutdown_state(), Some(0));
+    assert_eq!(parsed.shutdown_state(), Some(ShutdownFlags::empty()));
 
     let mut buf = Vec::new();
     parsed.emit(&mut buf).unwrap();
@@ -274,8 +295,8 @@ fn parse_uid_response_from_nlmon_capture() {
 lazy_static! {
     static ref ABSTRACT_ADDRESS: UnixResponse = UnixResponse {
         header: UnixResponseHeader {
-            kind: SOCK_STREAM,
-            state: TCP_LISTEN,
+            kind: SocketKind::Stream,
+            state: SocketState::Listen,
             inode: 20238,
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
@@ -284,7 +305,7 @@ lazy_static! {
                 "1c1440c5f5e2a52e/bus/systemd/\0/bus-api-user".into()
             )),
             Nla::ReceiveQueueLength(0, 128),
-            Nla::Shutdown(0),
+            Nla::Shutdown(ShutdownFlags::empty()),
         ]
     };
 }

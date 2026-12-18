@@ -12,7 +12,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     constants::*,
     inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId},
-    types::AddressFamily,
+    types::{AddressFamily, SocketState},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -70,7 +70,7 @@ pub(crate) struct InetResponseBuffer {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InetResponseHeader {
     /// The socket state.
-    pub state: u8,
+    pub state: SocketState,
 
     /// For TCP sockets, this field describes the type of timer
     /// that is currently active for the socket.
@@ -154,7 +154,7 @@ impl Parseable<[u8]> for InetResponseHeader {
         };
 
         Ok(Self {
-            state: raw.state,
+            state: SocketState::from(raw.state),
             timer,
             socket_id,
             recv_queue: raw.recv_queue,
@@ -212,7 +212,7 @@ impl TryFrom<&InetResponseHeader> for InetResponseBuffer {
         );
         Ok(Self {
             family: header.family().into(),
-            state: header.state,
+            state: header.state.into(),
             timer,
             retransmits,
             socket_id,

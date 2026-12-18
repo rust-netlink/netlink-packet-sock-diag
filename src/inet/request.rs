@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::mem::size_of;
+use std::{convert::TryFrom, mem::size_of};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
-    DecodeError, EmitWriter, Emitable, ErrorContext, Parseable,
-    ParseableParametrized,
+    DecodeError, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
+    IpProtocol, Parseable, ParseableParametrized,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -40,9 +40,11 @@ pub(crate) struct InetRequestBuffer {
 /// A request for Ipv4 and Ipv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InetRequest {
-    /// The IP protocol. This field should be set to one of the
-    /// `IPPROTO_*` constants
-    pub protocol: u8,
+    /// The IP protocol queried by this request.
+    ///
+    /// The fixed request header carries only one byte. Protocols above 255
+    /// such as MPTCP use `INET_DIAG_REQ_PROTOCOL` in the appended attributes.
+    pub protocol: IpProtocol,
     /// Set of flags defining what kind of extended information to
     /// report. Each requested kind of information is reported back as
     /// a netlink attribute.
@@ -110,6 +112,10 @@ bitflags! {
         /// connection termination request acknowledgment from the
         /// remote TCP.
         const CLOSING = 1 << TCP_CLOSING ;
+        /// A received connection request that has not yet completed.
+        const NEW_SYN_RECV = 1 << TCP_NEW_SYN_RECV;
+        /// A bound inet socket that is neither connected nor listening.
+        const BOUND_INACTIVE = 1 << TCP_BOUND_INACTIVE;
     }
 }
 
@@ -154,7 +160,7 @@ impl Parseable<[u8]> for InetRequest {
                 .context(err)?;
 
         Ok(Self {
-            protocol: raw.protocol,
+            protocol: IpProtocol::from(raw.protocol),
             extensions: ExtensionFlags::from_bits_retain(raw.extensions),
             states: StateFlags::from_bits_retain(raw.states),
             socket_id,
@@ -162,25 +168,36 @@ impl Parseable<[u8]> for InetRequest {
     }
 }
 
-impl From<&InetRequest> for InetRequestBuffer {
-    fn from(value: &InetRequest) -> Self {
+impl TryFrom<&InetRequest> for InetRequestBuffer {
+    type Error = EncodeError;
+
+    fn try_from(value: &InetRequest) -> Result<Self, Self::Error> {
+        let protocol = u8::try_from(value.protocol).map_err(|_| {
+            EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                format!(
+                    "protocol {} cannot be encoded in the one-byte request header",
+                    i32::from(value.protocol)
+                ),
+            )
+        })?;
         let mut socket_id = [0u8; size_of::<SocketIdBuffer>()];
         socket_id
             .copy_from_slice(SocketIdBuffer::from(&value.socket_id).as_bytes());
-        Self {
+        Ok(Self {
             family: value.family().into(),
-            protocol: value.protocol,
+            protocol,
             extensions: value.extensions.bits(),
             pad: 0,
             states: value.states.bits(),
             socket_id,
-        }
+        })
     }
 }
 
 impl Emitable for InetRequest {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        let raw = InetRequestBuffer::from(self);
+        let raw = InetRequestBuffer::try_from(self)?;
         append_bytes(out, raw.as_bytes());
         Ok(())
     }
