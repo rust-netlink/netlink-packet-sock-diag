@@ -40,6 +40,16 @@ pub enum Timer {
     },
 }
 
+impl Default for Timer {
+    fn default() -> Self {
+        Self::Other {
+            code: 0,
+            expires: Duration::ZERO,
+            retransmits: 0,
+        }
+    }
+}
+
 const INET_RESPONSE_HEADER_LEN: usize = size_of::<InetResponseBuffer>();
 
 #[derive(
@@ -69,6 +79,7 @@ pub(crate) struct InetResponseBuffer {
 
 /// The response to a query for IPv4 or IPv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct InetResponseHeader {
     /// The socket state.
     pub state: SocketState,
@@ -96,10 +107,65 @@ pub struct InetResponseHeader {
 }
 
 impl InetResponseHeader {
+    /// Construct a header for an IPv4 socket with zeroed counters.
+    pub fn new(socket_id: SocketId) -> Self {
+        Self {
+            state: SocketState::default(),
+            timer: None,
+            socket_id,
+            recv_queue: 0,
+            send_queue: 0,
+            uid: 0,
+            inode: 0,
+        }
+    }
+
     /// Return the address family encoded by
     /// [`InetResponseHeader::socket_id`].
     pub const fn family(&self) -> AddressFamily {
         self.socket_id.family()
+    }
+
+    /// Set the socket state.
+    pub fn with_state(mut self, state: SocketState) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Set the active timer, or clear it with `None`.
+    pub fn with_timer(mut self, timer: Option<Timer>) -> Self {
+        self.timer = timer;
+        self
+    }
+
+    /// Set the receive-queue value.
+    pub fn with_recv_queue(mut self, recv_queue: u32) -> Self {
+        self.recv_queue = recv_queue;
+        self
+    }
+
+    /// Set the send-queue value.
+    pub fn with_send_queue(mut self, send_queue: u32) -> Self {
+        self.send_queue = send_queue;
+        self
+    }
+
+    /// Set the socket owner UID.
+    pub fn with_uid(mut self, uid: u32) -> Self {
+        self.uid = uid;
+        self
+    }
+
+    /// Set the socket inode.
+    pub fn with_inode(mut self, inode: u32) -> Self {
+        self.inode = inode;
+        self
+    }
+}
+
+impl Default for InetResponseHeader {
+    fn default() -> Self {
+        Self::new(SocketId::v4_dump())
     }
 }
 
@@ -235,9 +301,41 @@ impl Emitable for InetResponseHeader {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct InetResponse {
     pub header: InetResponseHeader,
     pub attributes: Vec<InetDiagAttribute>,
+}
+
+impl InetResponse {
+    /// Construct a response with no attributes.
+    pub fn new(header: InetResponseHeader) -> Self {
+        Self {
+            header,
+            attributes: Vec::new(),
+        }
+    }
+
+    /// Replace the response attributes.
+    pub fn with_attributes(
+        mut self,
+        attributes: Vec<InetDiagAttribute>,
+    ) -> Self {
+        self.attributes = attributes;
+        self
+    }
+
+    /// Append one response attribute.
+    pub fn push_attribute(mut self, attribute: InetDiagAttribute) -> Self {
+        self.attributes.push(attribute);
+        self
+    }
+}
+
+impl Default for InetResponse {
+    fn default() -> Self {
+        Self::new(InetResponseHeader::default())
+    }
 }
 
 impl Parseable<[u8]> for InetResponse {

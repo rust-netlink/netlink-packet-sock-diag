@@ -282,3 +282,29 @@ fn known_and_unknown_attributes_preserve_nla_flags() {
     assert!(matches!(unknown.value, InetDiagAttributeValue::Other(_)));
     assert_eq!(unknown.kind(), 0x1234 | NLA_F_NESTED | NLA_F_NET_BYTEORDER);
 }
+
+#[test]
+fn request_header_and_response_builders_cover_default_construction() {
+    let request = InetRequest::new(SocketId::v6_dump())
+        .with_protocol(IpProtocol::Udp)
+        .with_extensions(ExtensionFlags::INFO | ExtensionFlags::SKMEMINFO)
+        .with_states(StateFlags::LISTEN | StateFlags::ESTABLISHED);
+    assert_eq!(request.family(), AddressFamily::Inet6);
+    assert_eq!(request.protocol, IpProtocol::Udp);
+    assert!(request.states.contains(StateFlags::LISTEN));
+
+    let header = InetResponseHeader::new(SocketId::v4_dump())
+        .with_state(SocketState::Established)
+        .with_timer(Some(Timer::default()))
+        .with_recv_queue(1)
+        .with_send_queue(2)
+        .with_uid(1000)
+        .with_inode(3);
+    assert_eq!(header.state, SocketState::Established);
+    assert_eq!(header.recv_queue, 1);
+
+    let response = InetResponse::new(header).push_attribute(
+        InetDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
+    );
+    assert_eq!(response.attributes.len(), 1);
+}

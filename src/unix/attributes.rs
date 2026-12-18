@@ -19,11 +19,30 @@ use crate::{
 
 use netlink_packet_core::{append_bytes, EncodeError};
 #[derive(Debug, Eq, PartialEq, Clone)]
+#[non_exhaustive]
 pub enum UnixDiagName {
     /// Filesystem pathname to which the socket was bound.
     Pathname(OsString),
     /// Abstract socket address to which the socket was bound.
     Abstract(Vec<u8>),
+}
+
+impl UnixDiagName {
+    /// Construct a filesystem pathname attribute.
+    pub fn pathname(path: impl Into<OsString>) -> Self {
+        Self::Pathname(path.into())
+    }
+
+    /// Construct an abstract socket address attribute.
+    pub fn abstract_name(address: impl Into<Vec<u8>>) -> Self {
+        Self::Abstract(address.into())
+    }
+}
+
+impl Default for UnixDiagName {
+    fn default() -> Self {
+        Self::Pathname(OsString::new())
+    }
 }
 
 impl<T: AsRef<[u8]>> Parseable<T> for UnixDiagName {
@@ -64,6 +83,7 @@ impl Emitable for UnixDiagName {
 
 /// A Unix-domain sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, Eq, PartialEq, Clone)]
+#[non_exhaustive]
 pub struct UnixDiagAttribute {
     /// Flags from the high bits of the netlink attribute type word.
     pub flags: NlaFlags,
@@ -93,8 +113,15 @@ impl From<UnixDiagAttributeValue> for UnixDiagAttribute {
     }
 }
 
+impl Default for UnixDiagAttribute {
+    fn default() -> Self {
+        Self::new(UnixDiagAttributeValue::default())
+    }
+}
+
 /// The decoded value of a Unix-domain sock-diag attribute.
 #[derive(Debug, Eq, PartialEq, Clone)]
+#[non_exhaustive]
 pub enum UnixDiagAttributeValue {
     /// Name to which the socket was bound. This attribute is known as
     /// `UNIX_DIAG_NAME` in the kernel.
@@ -146,6 +173,12 @@ pub enum UnixDiagAttributeValue {
     Other(DefaultNla),
 }
 
+impl Default for UnixDiagAttributeValue {
+    fn default() -> Self {
+        Self::Other(DefaultNla::new(UNIX_DIAG_NAME, Vec::new()))
+    }
+}
+
 #[derive(
     Debug,
     PartialEq,
@@ -163,7 +196,8 @@ pub(crate) struct VfsBuffer {
     device: u32,
 }
 
-#[derive(Debug, Eq, PartialEq, Clone, Copy)]
+#[derive(Debug, Eq, PartialEq, Clone, Copy, Default)]
+#[non_exhaustive]
 pub struct Vfs {
     /// Inode number
     pub inode: u32,
@@ -172,6 +206,11 @@ pub struct Vfs {
 }
 
 impl Vfs {
+    /// Construct a VFS identifier from its inode and device numbers.
+    pub const fn new(inode: u32, device: u32) -> Self {
+        Self { inode, device }
+    }
+
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) = VfsBuffer::ref_from_prefix(payload).map_err(|_| {
             DecodeError::buffer_too_small(payload.len(), size_of::<VfsBuffer>())
@@ -277,7 +316,8 @@ pub(crate) struct MemInfoBuffer {
 // ///     -> skb_set_owner_w()
 // ///     -> refcount_add(size, &sk->sk_wmem_alloc);
 // /// ```
-#[derive(Debug, PartialEq, Eq, Copy, Clone)]
+#[derive(Debug, PartialEq, Eq, Copy, Clone, Default)]
+#[non_exhaustive]
 pub struct MemInfo {
     /// Value of `SO_RCVBUF`, although it does not have any effect on
     /// Unix Domain Sockets. As per `man unix(7)`:
@@ -323,6 +363,20 @@ pub struct MemInfo {
 }
 
 impl MemInfo {
+    /// Construct Unix memory information from the three fields the kernel
+    /// exposes for Unix-domain sockets.
+    pub const fn new(
+        so_rcvbuf: u32,
+        max_datagram_size: u32,
+        alloc: u32,
+    ) -> Self {
+        Self {
+            so_rcvbuf,
+            max_datagram_size,
+            alloc,
+        }
+    }
+
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) =
             MemInfoBuffer::ref_from_prefix(payload).map_err(|_| {

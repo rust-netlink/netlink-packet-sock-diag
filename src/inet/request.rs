@@ -39,6 +39,7 @@ pub(crate) struct InetRequestBuffer {
 
 /// A request for Ipv4 and Ipv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct InetRequest {
     /// The IP protocol queried by this request.
     ///
@@ -61,9 +62,43 @@ pub struct InetRequest {
 }
 
 impl InetRequest {
+    /// Construct an IPv4 TCP dump request for `socket_id`.
+    pub fn new(socket_id: SocketId) -> Self {
+        Self {
+            protocol: IpProtocol::Tcp,
+            extensions: ExtensionFlags::empty(),
+            states: StateFlags::empty(),
+            socket_id,
+        }
+    }
+
     /// Return the address family encoded by [`InetRequest::socket_id`].
     pub const fn family(&self) -> AddressFamily {
         self.socket_id.family()
+    }
+
+    /// Set the requested IP protocol.
+    pub fn with_protocol(mut self, protocol: IpProtocol) -> Self {
+        self.protocol = protocol;
+        self
+    }
+
+    /// Set the requested diagnostic extensions.
+    pub fn with_extensions(mut self, extensions: ExtensionFlags) -> Self {
+        self.extensions = extensions;
+        self
+    }
+
+    /// Set the socket-state filter mask.
+    pub fn with_states(mut self, states: StateFlags) -> Self {
+        self.states = states;
+        self
+    }
+}
+
+impl Default for InetRequest {
+    fn default() -> Self {
+        Self::new(SocketId::v4_dump())
     }
 }
 

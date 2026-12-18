@@ -19,6 +19,7 @@ use crate::{constants::*, types::AddressFamily};
 /// cookie returned by an earlier response, or [`NO_COOKIE`] when the kernel
 /// should match the socket without validating its cookie.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
+#[non_exhaustive]
 pub struct SocketCookie([u8; 8]);
 
 impl SocketCookie {
@@ -87,6 +88,7 @@ pub(crate) struct SocketIdBuffer {
 
 /// An IPv4 inet-diag socket identifier.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct SocketIdV4 {
     /// Source port in host byte order.
     pub source_port: u16,
@@ -145,10 +147,23 @@ impl SocketIdV4 {
             cookie,
         }
     }
+
+    /// Set the bound interface index.
+    pub const fn with_interface_id(mut self, interface_id: u32) -> Self {
+        self.interface_id = interface_id;
+        self
+    }
+
+    /// Set the opaque socket cookie.
+    pub const fn with_cookie(mut self, cookie: SocketCookie) -> Self {
+        self.cookie = cookie;
+        self
+    }
 }
 
 /// An IPv6 inet-diag socket identifier.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct SocketIdV6 {
     /// Source port in host byte order.
     pub source_port: u16,
@@ -206,6 +221,18 @@ impl SocketIdV6 {
             interface_id,
             cookie,
         }
+    }
+
+    /// Set the bound interface index.
+    pub const fn with_interface_id(mut self, interface_id: u32) -> Self {
+        self.interface_id = interface_id;
+        self
+    }
+
+    /// Set the opaque socket cookie.
+    pub const fn with_cookie(mut self, cookie: SocketCookie) -> Self {
+        self.cookie = cookie;
+        self
     }
 }
 

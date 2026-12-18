@@ -41,6 +41,7 @@ pub(crate) struct UnixResponseBuffer {
 
 /// The fixed header of a Unix-domain socket diagnostic response.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct UnixResponseHeader {
     /// Socket type. Unix-domain sockets are normally `SOCK_STREAM`,
     /// `SOCK_DGRAM`, or `SOCK_SEQPACKET`.
@@ -52,6 +53,53 @@ pub struct UnixResponseHeader {
     /// Socket inode number.
     pub inode: u32,
     pub cookie: [u8; 8],
+}
+
+impl UnixResponseHeader {
+    /// Construct a header with the supplied socket metadata.
+    pub const fn new(
+        kind: SocketKind,
+        state: SocketState,
+        inode: u32,
+        cookie: [u8; 8],
+    ) -> Self {
+        Self {
+            kind,
+            state,
+            inode,
+            cookie,
+        }
+    }
+
+    /// Set the socket kind.
+    pub const fn with_kind(mut self, kind: SocketKind) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Set the socket state.
+    pub const fn with_state(mut self, state: SocketState) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// Set the socket inode.
+    pub const fn with_inode(mut self, inode: u32) -> Self {
+        self.inode = inode;
+        self
+    }
+
+    /// Set the opaque socket cookie.
+    pub const fn with_cookie(mut self, cookie: [u8; 8]) -> Self {
+        self.cookie = cookie;
+        self
+    }
+}
+
+impl Default for UnixResponseHeader {
+    fn default() -> Self {
+        Self::new(SocketKind::default(), SocketState::default(), 0, [0; 8])
+    }
 }
 
 impl Parseable<[u8]> for UnixResponseHeader {
@@ -102,12 +150,36 @@ impl Emitable for UnixResponseHeader {
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct UnixResponse {
     pub header: UnixResponseHeader,
     pub attributes: Vec<UnixDiagAttribute>,
 }
 
 impl UnixResponse {
+    /// Construct a Unix response with no attributes.
+    pub fn new(header: UnixResponseHeader) -> Self {
+        Self {
+            header,
+            attributes: Vec::new(),
+        }
+    }
+
+    /// Replace the response attributes.
+    pub fn with_attributes(
+        mut self,
+        attributes: Vec<UnixDiagAttribute>,
+    ) -> Self {
+        self.attributes = attributes;
+        self
+    }
+
+    /// Append one response attribute.
+    pub fn push_attribute(mut self, attribute: UnixDiagAttribute) -> Self {
+        self.attributes.push(attribute);
+        self
+    }
+
     pub fn peer(&self) -> Option<u32> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Peer(inode) = &attribute.value {
@@ -236,6 +308,12 @@ impl UnixResponse {
 
     pub fn memory_used_for_outgoing_data(&self) -> Option<u32> {
         self.mem_info().map(|mem_info| mem_info.alloc)
+    }
+}
+
+impl Default for UnixResponse {
+    fn default() -> Self {
+        Self::new(UnixResponseHeader::default())
     }
 }
 

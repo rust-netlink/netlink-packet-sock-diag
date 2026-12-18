@@ -53,6 +53,7 @@ pub(crate) struct UnixRequestBuffer {
 
 /// The request for UNIX domain sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub struct UnixRequest {
     /// This is a bit mask that defines a filter of sockets states.
     ///
@@ -71,6 +72,48 @@ pub struct UnixRequest {
     /// This is an opaque identifiers that could be used to specify an
     /// individual socket.
     pub cookie: [u8; 8],
+}
+
+impl UnixRequest {
+    /// Construct a Unix-domain dump request with empty filters.
+    pub const fn new() -> Self {
+        Self {
+            state_flags: StateFlags::empty(),
+            inode: 0,
+            show_flags: ShowFlags::empty(),
+            cookie: [0; 8],
+        }
+    }
+
+    /// Set the socket-state filter mask.
+    pub const fn with_state_flags(mut self, state_flags: StateFlags) -> Self {
+        self.state_flags = state_flags;
+        self
+    }
+
+    /// Set the socket inode filter.
+    pub const fn with_inode(mut self, inode: u32) -> Self {
+        self.inode = inode;
+        self
+    }
+
+    /// Set the attributes requested from the kernel.
+    pub const fn with_show_flags(mut self, show_flags: ShowFlags) -> Self {
+        self.show_flags = show_flags;
+        self
+    }
+
+    /// Set the opaque socket cookie.
+    pub const fn with_cookie(mut self, cookie: [u8; 8]) -> Self {
+        self.cookie = cookie;
+        self
+    }
+}
+
+impl Default for UnixRequest {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 bitflags! {
