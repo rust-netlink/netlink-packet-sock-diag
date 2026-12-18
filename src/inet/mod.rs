@@ -3,9 +3,15 @@
 mod request;
 mod response;
 mod socket_id;
+pub mod tcp_info;
 
 pub mod attributes;
 
+pub use self::tcp_info::{
+    TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
+    TcpInfoOptions, TcpWindowScale, TCP_INFO_BASE_LEN, TCP_INFO_CURRENT_LEN,
+    TCP_INFO_HISTORICAL_LEN,
+};
 pub use self::{
     attributes::{InetDiagAttribute, InetDiagAttributeValue},
     request::{ExtensionFlags, InetRequest, StateFlags},

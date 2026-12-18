@@ -10,9 +10,6 @@ readme = "README.md"
 repository = "https://github.com/rust-netlink/netlink-packet-sock-diag"
 description = "netlink packet types for the sock_diag subprotocol"
 
-[features]
-rich_nlas = []
-
 [dependencies]
 netlink-packet-core = "1.0.0"
 bitflags = "2"

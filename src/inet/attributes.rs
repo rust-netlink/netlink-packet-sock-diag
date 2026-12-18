@@ -11,7 +11,8 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    types::{NlaFlags, ShutdownFlags, SocketState},
+    inet::tcp_info::TcpInfo,
+    types::{NlaFlags, ShutdownFlags},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -355,10 +356,7 @@ pub enum InetDiagAttributeValue {
     // ref: https://patchwork.ozlabs.org/patch/154816/
     LegacyMemInfo(LegacyMemInfo),
     /// the TCP information
-    #[cfg(feature = "rich_nlas")]
     TcpInfo(TcpInfo),
-    #[cfg(not(feature = "rich_nlas"))]
-    TcpInfo(Vec<u8>),
     /// the congestion control algorithm used
     Congestion(String),
     /// the TOS of the socket.
@@ -420,10 +418,7 @@ impl InetDiagAttributeValue {
         use self::InetDiagAttributeValue::*;
         match self {
             LegacyMemInfo(value) => value.emit_nested(out)?,
-            #[cfg(feature = "rich_nlas")]
             TcpInfo(value) => value.emit_nested(out)?,
-            #[cfg(not(feature = "rich_nlas"))]
-            TcpInfo(bytes) => append_bytes(out, &bytes[..]),
             Congestion(s) => {
                 append_bytes(out, s.as_bytes());
                 out.push(0);
@@ -460,13 +455,10 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                 let err = "invalid INET_DIAG_MEMINFO value";
                 Self::LegacyMemInfo(LegacyMemInfo::parse(payload).context(err)?)
             }
-            #[cfg(feature = "rich_nlas")]
             INET_DIAG_INFO => {
                 let err = "invalid INET_DIAG_INFO value";
                 Self::TcpInfo(TcpInfo::parse(payload).context(err)?)
             }
-            #[cfg(not(feature = "rich_nlas"))]
-            INET_DIAG_INFO => Self::TcpInfo(payload.to_vec()),
             INET_DIAG_CONG => Self::Congestion(
                 parse_string(payload)
                     .context("invalid INET_DIAG_CONG value")?,
@@ -517,363 +509,5 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
         let value = InetDiagAttributeValue::parse(buf)
             .context("failed to parse inet diagnostic attribute")?;
         Ok(Self { flags, value })
-    }
-}
-
-#[cfg(feature = "rich_nlas")]
-#[derive(
-    Debug,
-    PartialEq,
-    Eq,
-    Clone,
-    FromBytes,
-    IntoBytes,
-    KnownLayout,
-    Immutable,
-    Unaligned,
-)]
-#[repr(C, packed)]
-pub(crate) struct TcpInfoBuffer {
-    // State of the TCP connection. This should be set to one of the
-    // `TCP_*` constants: `TCP_ESTABLISHED`, `TCP_SYN_SENT`, etc. This
-    // attribute is known as `tcpi_state` in the kernel.
-    state: u8,
-    // State of congestion avoidance. Sender's congestion state
-    // indicating normal or abnormal situations in the last round of
-    // packets sent. The state is driven by the ACK information and
-    // timer events. This should be set to one of the `TCP_CA_*`
-    // constants. This attribute is known as `tcpi_ca_state` in the
-    // kernel.
-    congestion_avoidance_state: u8,
-    // Number of retranmissions on timeout invoked. This attribute is
-    // known as `tcpi_retransmits` in the kernel.
-    retransmits: u8,
-    // Number of window or keep alive probes sent. This attribute is
-    // known as `tcpi_probes`.
-    probes: u8,
-    // Number of times the retransmission backoff timer invoked
-    backoff: u8,
-    options: u8,
-    wscale: u8,
-    delivery_rate_app_limited: u8,
-
-    rto: u32,
-    ato: u32,
-    snd_mss: u32,
-    rcv_mss: u32,
-
-    unacked: u32,
-    sacked: u32,
-    lost: u32,
-    retrans: u32,
-    fackets: u32,
-
-    // Times
-    last_data_sent: u32,
-    last_ack_sent: u32,
-    last_data_recv: u32,
-    last_ack_recv: u32,
-
-    // Metrics
-    pmtu: u32,
-    rcv_ssthresh: u32,
-    rtt: u32,
-    rttvar: u32,
-    snd_ssthresh: u32,
-    snd_cwnd: u32,
-    advmss: u32,
-    reordering: u32,
-
-    rcv_rtt: u32,
-    rcv_space: u32,
-
-    total_retrans: u32,
-
-    pacing_rate: u64,
-    max_pacing_rate: u64,
-    bytes_acked: u64,    // RFC4898 tcpEStatsAppHCThruOctetsAcked
-    bytes_received: u64, // RFC4898 tcpEStatsAppHCThruOctetsReceived
-    segs_out: u32,       // RFC4898 tcpEStatsPerfSegsOut
-    segs_in: u32,        // RFC4898 tcpEStatsPerfSegsIn
-
-    notsent_bytes: u32,
-    min_rtt: u32,
-    data_segs_in: u32,  // RFC4898 tcpEStatsDataSegsIn
-    data_segs_out: u32, // RFC4898 tcpEStatsDataSegsOut
-
-    delivery_rate: u64,
-
-    busy_time: u64,      // Time (usec) busy sending data
-    rwnd_limited: u64,   // Time (usec) limited by receive window
-    sndbuf_limited: u64, // Time (usec) limited by send buffer
-
-    delivered: u32,
-    delivered_ce: u32,
-
-    bytes_sent: u64,    // RFC4898 tcpEStatsPerfHCDataOctetsOut
-    bytes_retrans: u64, // RFC4898 tcpEStatsPerfOctetsRetrans
-    dsack_dups: u32,    // RFC4898 tcpEStatsStackDSACKDups
-    reord_seen: u32,    // reordering events seen
-    rcv_ooopack: u32,   // Out-of-order packets received
-    snd_wnd: u32,       /* peer's advertised receive window after scaling
-                         * (bytes) */
-}
-
-// https://unix.stackexchange.com/questions/542712/detailed-output-of-ss-command
-
-#[cfg(feature = "rich_nlas")]
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct TcpInfo {
-    /// State of the TCP connection: one of `TCP_ESTABLISHED`,
-    /// `TCP_SYN_SENT`, `TP_SYN_RECV`, `TCP_FIN_WAIT1`,
-    /// `TCP_FIN_WAIT2` `TCP_TIME_WAIT`, `TCP_CLOSE`,
-    /// `TCP_CLOSE_WAIT`, `TCP_LAST_ACK` `TCP_LISTEN`, `TCP_CLOSING`.
-    pub state: SocketState,
-    /// Congestion algorithm state: one of `TCP_CA_OPEN`,
-    /// `TCP_CA_DISORDER`, `TCP_CA_CWR`, `TCP_CA_RECOVERY`,
-    /// `TCP_CA_LOSS`
-    pub ca_state: u8,
-    /// Number of retransmits since the last ACK
-    pub retransmits: u8,
-    pub probes: u8,
-    pub backoff: u8,
-    pub options: u8,
-    // First 4 bits are snd_wscale, last 4 bits rcv_wscale
-    pub wscale: u8,
-    /// A boolean indicating if the goodput was measured when the
-    /// socket's throughput was limited by the sending application.
-    /// tcpi_delivery_rate_app_limited:1, tcpi_fastopen_client_fail:2
-    pub delivery_rate_app_limited: u8,
-
-    /// Value of the RTO (Retransmission TimeOut) timer. This value is
-    /// calculated using the RTT.
-    pub rto: u32,
-    /// Value of the ATO (ACK TimeOut) timer.
-    pub ato: u32,
-    /// MSS (Maximum Segment Size). Not shure how it differs from
-    /// `advmss`.
-    pub snd_mss: u32,
-    /// MSS (Maximum Segment Size) advertised by peer
-    pub rcv_mss: u32,
-
-    /// Number of segments that have not been ACKnowledged yet, ie the
-    /// number of in-flight segments.
-    pub unacked: u32,
-    /// Number of segments that have been SACKed
-    pub sacked: u32,
-    /// Number of segments that have been lost
-    pub lost: u32,
-    /// Number of segments that are currently being retransmitted
-    pub retrans: u32,
-    /// Number of segments that have been FACKed
-    pub fackets: u32,
-
-    pub last_data_sent: u32,
-    pub last_ack_sent: u32,
-    pub last_data_recv: u32,
-    pub last_ack_recv: u32,
-
-    pub pmtu: u32,
-    pub rcv_ssthresh: u32,
-    /// RTT (Round Trip Time). There RTT is the time between the
-    /// moment a segment is sent out and the moment it is
-    /// acknowledged. There are different kinds of RTT values, and I
-    /// don't know which one this value corresponds to: mRTT (measured
-    /// RTT), sRTT (smoothed RTT), RTTd (deviated RTT), etc.
-    pub rtt: u32,
-    /// RTT variance (or variation?)
-    pub rttvar: u32,
-    /// Slow-Start Threshold
-    pub snd_ssthresh: u32,
-    /// Size of the congestion window
-    pub snd_cwnd: u32,
-    /// MSS advertised by this peer
-    pub advmss: u32,
-
-    pub reordering: u32,
-
-    pub rcv_rtt: u32,
-    pub rcv_space: u32,
-
-    /// Number of segments that have been retransmitted during lifetime of the
-    /// socket
-    pub total_retrans: u32,
-
-    pub pacing_rate: u64,
-    pub max_pacing_rate: u64,
-    pub bytes_acked: u64, // RFC4898 tcpEStatsAppHCThruOctetsAcked
-    pub bytes_received: u64, // RFC4898 tcpEStatsAppHCThruOctetsReceived
-    pub segs_out: u32,    // RFC4898 tcpEStatsPerfSegsOut
-    pub segs_in: u32,     // RFC4898 tcpEStatsPerfSegsIn
-
-    pub notsent_bytes: u32,
-    pub min_rtt: u32,
-    pub data_segs_in: u32,  // RFC4898 tcpEStatsDataSegsIn
-    pub data_segs_out: u32, // RFC4898 tcpEStatsDataSegsOut
-
-    /// The most recent goodput, as measured by tcp_rate_gen(). If the
-    /// socket is limited by the sending application (e.g., no data to
-    /// send), it reports the highest measurement instead of the most
-    /// recent. The unit is bytes per second (like other rate fields
-    /// in tcp_info).
-    pub delivery_rate: u64,
-
-    pub busy_time: u64,      // Time (usec) busy sending data
-    pub rwnd_limited: u64,   // Time (usec) limited by receive window
-    pub sndbuf_limited: u64, // Time (usec) limited by send buffer
-
-    pub delivered: u32,
-    pub delivered_ce: u32,
-
-    pub bytes_sent: u64, // RFC4898 tcpEStatsPerfHCDataOctetsOut
-    pub bytes_retrans: u64, // RFC4898 tcpEStatsPerfOctetsRetrans
-    pub dsack_dups: u32, // RFC4898 tcpEStatsStackDSACKDups
-    /// reordering events seen
-    pub reord_seen: u32,
-
-    /// Out-of-order packets received
-    pub rcv_ooopack: u32,
-    /// peer's advertised receive window after scaling (bytes)
-    pub snd_wnd: u32,
-}
-
-#[cfg(feature = "rich_nlas")]
-impl TcpInfo {
-    pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
-        let (raw, _) =
-            TcpInfoBuffer::ref_from_prefix(payload).map_err(|_| {
-                DecodeError::buffer_too_small(
-                    payload.len(),
-                    size_of::<TcpInfoBuffer>(),
-                )
-            })?;
-        Ok(Self {
-            state: SocketState::from(raw.state),
-            ca_state: raw.congestion_avoidance_state,
-            retransmits: raw.retransmits,
-            probes: raw.probes,
-            backoff: raw.backoff,
-            options: raw.options,
-            wscale: raw.wscale,
-            delivery_rate_app_limited: raw.delivery_rate_app_limited,
-            rto: raw.rto,
-            ato: raw.ato,
-            snd_mss: raw.snd_mss,
-            rcv_mss: raw.rcv_mss,
-            unacked: raw.unacked,
-            sacked: raw.sacked,
-            lost: raw.lost,
-            retrans: raw.retrans,
-            fackets: raw.fackets,
-            last_data_sent: raw.last_data_sent,
-            last_ack_sent: raw.last_ack_sent,
-            last_data_recv: raw.last_data_recv,
-            last_ack_recv: raw.last_ack_recv,
-            pmtu: raw.pmtu,
-            rcv_ssthresh: raw.rcv_ssthresh,
-            rtt: raw.rtt,
-            rttvar: raw.rttvar,
-            snd_ssthresh: raw.snd_ssthresh,
-            snd_cwnd: raw.snd_cwnd,
-            advmss: raw.advmss,
-            reordering: raw.reordering,
-            rcv_rtt: raw.rcv_rtt,
-            rcv_space: raw.rcv_space,
-            total_retrans: raw.total_retrans,
-            pacing_rate: raw.pacing_rate,
-            max_pacing_rate: raw.max_pacing_rate,
-            bytes_acked: raw.bytes_acked,
-            bytes_received: raw.bytes_received,
-            segs_out: raw.segs_out,
-            segs_in: raw.segs_in,
-            notsent_bytes: raw.notsent_bytes,
-            min_rtt: raw.min_rtt,
-            data_segs_in: raw.data_segs_in,
-            data_segs_out: raw.data_segs_out,
-            delivery_rate: raw.delivery_rate,
-            busy_time: raw.busy_time,
-            rwnd_limited: raw.rwnd_limited,
-            sndbuf_limited: raw.sndbuf_limited,
-            delivered: raw.delivered,
-            delivered_ce: raw.delivered_ce,
-            bytes_sent: raw.bytes_sent,
-            bytes_retrans: raw.bytes_retrans,
-            dsack_dups: raw.dsack_dups,
-            reord_seen: raw.reord_seen,
-            rcv_ooopack: raw.rcv_ooopack,
-            snd_wnd: raw.snd_wnd,
-        })
-    }
-}
-
-#[cfg(feature = "rich_nlas")]
-impl From<&TcpInfo> for TcpInfoBuffer {
-    fn from(value: &TcpInfo) -> Self {
-        Self {
-            state: value.state.into(),
-            congestion_avoidance_state: value.ca_state,
-            retransmits: value.retransmits,
-            probes: value.probes,
-            backoff: value.backoff,
-            options: value.options,
-            wscale: value.wscale,
-            delivery_rate_app_limited: value.delivery_rate_app_limited,
-            rto: value.rto,
-            ato: value.ato,
-            snd_mss: value.snd_mss,
-            rcv_mss: value.rcv_mss,
-            unacked: value.unacked,
-            sacked: value.sacked,
-            lost: value.lost,
-            retrans: value.retrans,
-            fackets: value.fackets,
-            last_data_sent: value.last_data_sent,
-            last_ack_sent: value.last_ack_sent,
-            last_data_recv: value.last_data_recv,
-            last_ack_recv: value.last_ack_recv,
-            pmtu: value.pmtu,
-            rcv_ssthresh: value.rcv_ssthresh,
-            rtt: value.rtt,
-            rttvar: value.rttvar,
-            snd_ssthresh: value.snd_ssthresh,
-            snd_cwnd: value.snd_cwnd,
-            advmss: value.advmss,
-            reordering: value.reordering,
-            rcv_rtt: value.rcv_rtt,
-            rcv_space: value.rcv_space,
-            total_retrans: value.total_retrans,
-            pacing_rate: value.pacing_rate,
-            max_pacing_rate: value.max_pacing_rate,
-            bytes_acked: value.bytes_acked,
-            bytes_received: value.bytes_received,
-            segs_out: value.segs_out,
-            segs_in: value.segs_in,
-            notsent_bytes: value.notsent_bytes,
-            min_rtt: value.min_rtt,
-            data_segs_in: value.data_segs_in,
-            data_segs_out: value.data_segs_out,
-            delivery_rate: value.delivery_rate,
-            busy_time: value.busy_time,
-            rwnd_limited: value.rwnd_limited,
-            sndbuf_limited: value.sndbuf_limited,
-            delivered: value.delivered,
-            delivered_ce: value.delivered_ce,
-            bytes_sent: value.bytes_sent,
-            bytes_retrans: value.bytes_retrans,
-            dsack_dups: value.dsack_dups,
-            reord_seen: value.reord_seen,
-            rcv_ooopack: value.rcv_ooopack,
-            snd_wnd: value.snd_wnd,
-        }
-    }
-}
-
-#[cfg(feature = "rich_nlas")]
-impl Emitable for TcpInfo {
-    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        let raw = TcpInfoBuffer::from(self);
-        append_bytes(out, raw.as_bytes());
-        Ok(())
     }
 }
