@@ -9,14 +9,16 @@ mod tcp_info;
 
 pub use self::{
     attributes::{
-        InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
+        InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
+        InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Sig,
+        InetDiagMd5Signatures, InetDiagSkBpfStorage,
         InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
         InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
-        InetDiagSkBpfStorages, InetDiagSkV6Only,
+        InetDiagSkBpfStorages, InetDiagSkV6Only, InetDiagSocketAddress,
         InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
-        InetDiagSocketOptions, InetSkBpfStorageValue, InetUlpInfo,
-        InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpInfo,
-        InetUlpTlsInfo, LegacyMemInfo, MemInfo,
+        InetDiagSocketOptions, InetDiagVegasInfo, InetSkBpfStorageValue,
+        InetUlpInfo, InetUlpInfoAttribute, InetUlpInfoAttributeValue,
+        InetUlpMptcpInfo, InetUlpTlsInfo, LegacyMemInfo, MemInfo,
     },
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
     request_attributes::{
