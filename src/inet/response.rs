@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 
-use std::{mem::size_of, time::Duration};
+use std::{convert::TryFrom, mem::size_of, time::Duration};
 
 use netlink_packet_core::{
-    DecodeError, EmitWriter, Emitable, ErrorContext, NlasIterator, Parseable,
-    ParseableParametrized,
+    DecodeError, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
+    NlasIterator, Parseable, ParseableParametrized,
 };
 use smallvec::SmallVec;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
@@ -12,17 +12,27 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId};
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
 /// The type of timer that is currently active for a TCP socket.
 #[derive(Debug, PartialEq, Eq, Clone)]
+#[non_exhaustive]
 pub enum Timer {
-    /// A retransmit timer
-    Retransmit(Duration, u8),
-    /// A keep-alive timer
-    KeepAlive(Duration),
-    /// A `TIME_WAIT` timer
-    TimeWait,
-    /// A zero window probe timer
-    Probe(Duration),
+    /// A retransmit timer.
+    Retransmit { expires: Duration, retransmits: u8 },
+    /// A keep-alive timer.
+    KeepAlive { expires: Duration, probes: u8 },
+    /// A `TIME_WAIT` timer.
+    TimeWait { expires: Duration },
+    /// A zero window probe timer.
+    Probe { expires: Duration, probes: u8 },
+    /// A delayed acknowledgement timer.
+    DelayAck { expires: Duration },
+    /// A timer value not yet known to this crate.
+    Other {
+        code: u8,
+        expires: Duration,
+        retransmits: u8,
+    },
 }
 
 const INET_RESPONSE_HEADER_LEN: usize = size_of::<InetResponseBuffer>();
@@ -100,20 +110,30 @@ impl Parseable<[u8]> for InetResponseHeader {
                 .context(err)?;
 
         let timer = match raw.timer {
-            1 => {
-                let expires = Duration::from_millis(raw.expires as u64);
-                Some(Timer::Retransmit(expires, raw.retransmits))
-            }
-            2 => {
-                let expires = Duration::from_millis(raw.expires as u64);
-                Some(Timer::KeepAlive(expires))
-            }
-            3 => Some(Timer::TimeWait),
-            4 => {
-                let expires = Duration::from_millis(raw.expires as u64);
-                Some(Timer::Probe(expires))
-            }
-            _ => None,
+            0 if raw.expires == 0 && raw.retransmits == 0 => None,
+            1 => Some(Timer::Retransmit {
+                expires: Duration::from_millis(raw.expires as u64),
+                retransmits: raw.retransmits,
+            }),
+            2 => Some(Timer::KeepAlive {
+                expires: Duration::from_millis(raw.expires as u64),
+                probes: raw.retransmits,
+            }),
+            3 if raw.retransmits == 0 => Some(Timer::TimeWait {
+                expires: Duration::from_millis(raw.expires as u64),
+            }),
+            4 => Some(Timer::Probe {
+                expires: Duration::from_millis(raw.expires as u64),
+                probes: raw.retransmits,
+            }),
+            5 if raw.retransmits == 0 => Some(Timer::DelayAck {
+                expires: Duration::from_millis(raw.expires as u64),
+            }),
+            code => Some(Timer::Other {
+                code,
+                expires: Duration::from_millis(raw.expires as u64),
+                retransmits: raw.retransmits,
+            }),
         };
 
         Ok(Self {
@@ -129,19 +149,44 @@ impl Parseable<[u8]> for InetResponseHeader {
     }
 }
 
-impl From<&InetResponseHeader> for InetResponseBuffer {
-    fn from(header: &InetResponseHeader) -> Self {
-        let (timer, expires, retransmits) = match header.timer {
-            Some(Timer::Retransmit(expires, retransmits)) => {
-                (1, (expires.as_millis() & 0xffff_ffff) as u32, retransmits)
+impl TryFrom<&InetResponseHeader> for InetResponseBuffer {
+    type Error = EncodeError;
+
+    fn try_from(header: &InetResponseHeader) -> Result<Self, Self::Error> {
+        let encode_expires = |expires: Duration| -> Result<u32, EncodeError> {
+            let millis = expires.as_millis();
+            u32::try_from(millis).map_err(|_| {
+                EncodeError::new(
+                    EncodeErrorKind::InvalidValue,
+                    format!(
+                        "inet timer expiration does not fit in u32 milliseconds: {millis}"
+                    ),
+                )
+            })
+        };
+
+        let (timer, expires, retransmits) = match header.timer.as_ref() {
+            Some(Timer::Retransmit {
+                expires,
+                retransmits,
+            }) => (1, encode_expires(*expires)?, *retransmits),
+            Some(Timer::KeepAlive { expires, probes }) => {
+                (2, encode_expires(*expires)?, *probes)
             }
-            Some(Timer::KeepAlive(expires)) => {
-                (2, (expires.as_millis() & 0xffff_ffff) as u32, 0)
+            Some(Timer::TimeWait { expires }) => {
+                (3, encode_expires(*expires)?, 0)
             }
-            Some(Timer::TimeWait) => (3, 0, 0),
-            Some(Timer::Probe(expires)) => {
-                (4, (expires.as_millis() & 0xffff_ffff) as u32, 0)
+            Some(Timer::Probe { expires, probes }) => {
+                (4, encode_expires(*expires)?, *probes)
             }
+            Some(Timer::DelayAck { expires }) => {
+                (5, encode_expires(*expires)?, 0)
+            }
+            Some(Timer::Other {
+                code,
+                expires,
+                retransmits,
+            }) => (*code, encode_expires(*expires)?, *retransmits),
             None => (0, 0, 0),
         };
 
@@ -149,7 +194,7 @@ impl From<&InetResponseHeader> for InetResponseBuffer {
         socket_id.copy_from_slice(
             SocketIdBuffer::from(&header.socket_id).as_bytes(),
         );
-        Self {
+        Ok(Self {
             family: header.family,
             state: header.state,
             timer,
@@ -160,13 +205,13 @@ impl From<&InetResponseHeader> for InetResponseBuffer {
             send_queue: header.send_queue,
             uid: header.uid,
             inode: header.inode,
-        }
+        })
     }
 }
 
 impl Emitable for InetResponseHeader {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        let raw = InetResponseBuffer::from(self);
+        let raw = InetResponseBuffer::try_from(self)?;
         append_bytes(out, raw.as_bytes());
         Ok(())
     }
