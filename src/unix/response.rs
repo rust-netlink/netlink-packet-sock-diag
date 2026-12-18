@@ -10,7 +10,9 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     constants::*,
     types::{ShutdownFlags, SocketKind, SocketState},
-    unix::attributes::{MemInfo, UnixDiagAttribute, UnixDiagName, Vfs},
+    unix::attributes::{
+        MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName, Vfs,
+    },
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -108,7 +110,7 @@ pub struct UnixResponse {
 impl UnixResponse {
     pub fn peer(&self) -> Option<u32> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::Peer(inode) = attribute {
+            if let UnixDiagAttributeValue::Peer(inode) = &attribute.value {
                 Some(*inode)
             } else {
                 None
@@ -118,7 +120,7 @@ impl UnixResponse {
 
     pub fn name(&self) -> Option<&UnixDiagName> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::Name(name) = attribute {
+            if let UnixDiagAttributeValue::Name(name) = &attribute.value {
                 Some(name)
             } else {
                 None
@@ -128,8 +130,8 @@ impl UnixResponse {
 
     pub fn pending_connections(&self) -> Option<&[u32]> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::PendingConnections(connections) =
-                attribute
+            if let UnixDiagAttributeValue::PendingConnections(connections) =
+                &attribute.value
             {
                 Some(&connections[..])
             } else {
@@ -140,7 +142,7 @@ impl UnixResponse {
 
     pub fn vfs(&self) -> Option<&Vfs> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::Vfs(vfs) = attribute {
+            if let UnixDiagAttributeValue::Vfs(vfs) = &attribute.value {
                 Some(vfs)
             } else {
                 None
@@ -150,7 +152,8 @@ impl UnixResponse {
 
     pub fn mem_info(&self) -> Option<MemInfo> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::MemInfo(mem_info) = attribute {
+            if let UnixDiagAttributeValue::MemInfo(mem_info) = &attribute.value
+            {
                 Some(*mem_info)
             } else {
                 None
@@ -160,7 +163,7 @@ impl UnixResponse {
 
     pub fn shutdown_flags(&self) -> Option<ShutdownFlags> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::Shutdown(flags) = attribute {
+            if let UnixDiagAttributeValue::Shutdown(flags) = &attribute.value {
                 Some(*flags)
             } else {
                 None
@@ -170,7 +173,7 @@ impl UnixResponse {
 
     pub fn uid(&self) -> Option<u32> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::Uid(uid) = attribute {
+            if let UnixDiagAttributeValue::Uid(uid) = &attribute.value {
                 Some(*uid)
             } else {
                 None
@@ -180,7 +183,9 @@ impl UnixResponse {
 
     fn receive_queue_length(&self) -> Option<(u32, u32)> {
         self.attributes.iter().find_map(|attribute| {
-            if let UnixDiagAttribute::ReceiveQueueLength(x, y) = attribute {
+            if let UnixDiagAttributeValue::ReceiveQueueLength(x, y) =
+                &attribute.value
+            {
                 Some((*x, *y))
             } else {
                 None

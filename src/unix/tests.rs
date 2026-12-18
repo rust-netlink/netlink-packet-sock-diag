@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT
 
 use lazy_static::lazy_static;
-use netlink_packet_core::{Emitable, Parseable};
+use netlink_packet_core::{
+    Emitable, Nla, NlaBuffer, Parseable, NLA_F_NESTED, NLA_F_NET_BYTEORDER,
+};
 
 use crate::{
     constants::*,
     unix::{
-        attributes::{MemInfo, UnixDiagAttribute, UnixDiagName, Vfs},
+        attributes::{
+            MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
+            Vfs,
+        },
         ShowFlags, ShutdownFlags, SocketKind, SocketState, StateFlags,
         UnixRequest, UnixResponse, UnixResponseHeader,
     },
+    NlaFlags,
 };
 
 lazy_static! {
@@ -41,11 +47,12 @@ lazy_static! {
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
         attributes: vec![
-            UnixDiagAttribute::Name(UnixDiagName::Pathname(
+            UnixDiagAttributeValue::Name(UnixDiagName::Pathname(
                 "/tmp/.ICE-unix/1151".into()
-            )),
-            UnixDiagAttribute::ReceiveQueueLength(0, 128),
-            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
+            ))
+            .into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(0, 128).into(),
+            UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
 }
@@ -119,12 +126,13 @@ lazy_static! {
             cookie: [0x22, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]
         },
         attributes: vec![
-            UnixDiagAttribute::Name(UnixDiagName::Pathname(
+            UnixDiagAttributeValue::Name(UnixDiagName::Pathname(
                 "/run/user/1000/bus".into()
-            )),
-            UnixDiagAttribute::Peer(31062),
-            UnixDiagAttribute::ReceiveQueueLength(0, 0),
-            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
+            ))
+            .into(),
+            UnixDiagAttributeValue::Peer(31062).into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(0, 0).into(),
+            UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
 }
@@ -177,7 +185,8 @@ fn emit_established() {
 #[test]
 fn connected_socket_uses_second_rqlen_word_for_send_queue() {
     let mut response = (*ESTABLISHED).clone();
-    response.attributes = vec![UnixDiagAttribute::ReceiveQueueLength(17, 29)];
+    response.attributes =
+        vec![UnixDiagAttributeValue::ReceiveQueueLength(17, 29).into()];
 
     assert_eq!(response.receive_queue_size(), Some(17));
     assert_eq!(response.send_queue_size(), Some(29));
@@ -190,7 +199,7 @@ fn vfs_fields_are_accessible() {
         device: 7,
     };
     let mut response = (*ESTABLISHED).clone();
-    response.attributes = vec![UnixDiagAttribute::Vfs(vfs)];
+    response.attributes = vec![UnixDiagAttributeValue::Vfs(vfs).into()];
 
     assert_eq!(response.vfs(), Some(&vfs));
     assert_eq!(vfs.inode, 42);
@@ -200,11 +209,12 @@ fn vfs_fields_are_accessible() {
 #[test]
 fn max_datagram_size_excludes_unix_datagram_overhead() {
     let mut response = (*ESTABLISHED).clone();
-    response.attributes = vec![UnixDiagAttribute::MemInfo(MemInfo {
+    response.attributes = vec![UnixDiagAttributeValue::MemInfo(MemInfo {
         so_rcvbuf: 0,
         max_datagram_size: 4096,
         alloc: 0,
-    })];
+    })
+    .into()];
 
     assert_eq!(response.max_datagram_size(), Some(4064));
 }
@@ -249,7 +259,7 @@ fn parse_rejects_non_unix_response_family() {
 fn pending_connections_round_trip() {
     let mut expected = (*LISTENING).clone();
     expected.attributes =
-        vec![UnixDiagAttribute::PendingConnections(vec![11, 22])];
+        vec![UnixDiagAttributeValue::PendingConnections(vec![11, 22]).into()];
 
     let mut payload = Vec::new();
     expected.emit(&mut payload).unwrap();
@@ -305,11 +315,12 @@ lazy_static! {
             cookie: [0xa0, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
         },
         attributes: vec![
-            UnixDiagAttribute::Name(UnixDiagName::Abstract(
+            UnixDiagAttributeValue::Name(UnixDiagName::Abstract(
                 "1c1440c5f5e2a52e/bus/systemd/\0/bus-api-user".into()
-            )),
-            UnixDiagAttribute::ReceiveQueueLength(0, 128),
-            UnixDiagAttribute::Shutdown(ShutdownFlags::empty()),
+            ))
+            .into(),
+            UnixDiagAttributeValue::ReceiveQueueLength(0, 128).into(),
+            UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
         ]
     };
 }
@@ -352,4 +363,37 @@ fn emit_abstract_address() {
     let mut buf = Vec::new();
     ABSTRACT_ADDRESS.emit(&mut buf).unwrap();
     assert_eq!(&buf[..], &ABSTRACT_ADDRESS_BUF[..]);
+}
+
+#[test]
+fn unix_known_attribute_preserves_nla_flags() {
+    let flags = NlaFlags::NESTED | NlaFlags::NET_BYTE_ORDER;
+    let type_word = UNIX_DIAG_SHUTDOWN | flags.bits();
+    let raw = [
+        5,
+        0,
+        (type_word & 0xff) as u8,
+        (type_word >> 8) as u8,
+        0,
+        0,
+        0,
+        0,
+    ];
+
+    let buffer = NlaBuffer::new(&raw).unwrap();
+    let attribute = UnixDiagAttribute::parse(&buffer).unwrap();
+    assert_eq!(attribute.flags, flags);
+    assert_eq!(attribute.kind(), type_word);
+    assert_eq!(
+        attribute.value,
+        UnixDiagAttributeValue::Shutdown(ShutdownFlags::empty())
+    );
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, raw);
+    assert_eq!(
+        attribute.kind() & (NLA_F_NESTED | NLA_F_NET_BYTEORDER),
+        NLA_F_NESTED | NLA_F_NET_BYTEORDER
+    );
 }

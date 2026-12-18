@@ -4,14 +4,14 @@ use std::{convert::TryFrom, mem::size_of};
 
 use netlink_packet_core::{
     append_u32, parse_string, parse_u32, parse_u8, DecodeError, DefaultNla,
-    EmitWriter, Emitable, EncodeErrorKind, ErrorContext, IpProtocol, NlaBuffer,
-    Parseable,
+    EmitWriter, Emitable, EncodeErrorKind, ErrorContext, IpProtocol, Nla,
+    NlaBuffer, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     constants::*,
-    types::{ShutdownFlags, SocketState},
+    types::{NlaFlags, ShutdownFlags, SocketState},
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -264,12 +264,44 @@ impl Emitable for MemInfo {
     }
 }
 
+/// An inet sock-diag attribute, including its NLA type-word flags.
 #[derive(Debug, PartialEq, Eq, Clone)]
-pub enum InetDiagAttribute {
+pub struct InetDiagAttribute {
+    /// Flags from the high bits of the netlink attribute type word.
+    pub flags: NlaFlags,
+    /// The decoded attribute payload.
+    pub value: InetDiagAttributeValue,
+}
+
+impl InetDiagAttribute {
+    /// Construct an attribute with no NLA flags.
+    pub const fn new(value: InetDiagAttributeValue) -> Self {
+        Self {
+            flags: NlaFlags::empty(),
+            value,
+        }
+    }
+
+    /// Set flags on the netlink attribute type word.
+    pub const fn with_flags(mut self, flags: NlaFlags) -> Self {
+        self.flags = flags;
+        self
+    }
+}
+
+impl From<InetDiagAttributeValue> for InetDiagAttribute {
+    fn from(value: InetDiagAttributeValue) -> Self {
+        Self::new(value)
+    }
+}
+
+/// The decoded value of an inet sock-diag attribute.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub enum InetDiagAttributeValue {
     /// The memory information of the socket. This attribute is
-    /// similar to [`InetDiagAttribute::MemInfo`] but provides less
+    /// similar to [`InetDiagAttributeValue::MemInfo`] but provides less
     /// information. On recent kernels,
-    /// [`InetDiagAttribute::MemInfo`] is used instead.
+    /// [`InetDiagAttributeValue::MemInfo`] is used instead.
     // ref: https://patchwork.ozlabs.org/patch/154816/
     LegacyMemInfo(LegacyMemInfo),
     /// the TCP information
@@ -301,8 +333,18 @@ pub enum InetDiagAttribute {
 
 impl netlink_packet_core::Nla for InetDiagAttribute {
     fn kind(&self) -> u16 {
-        use self::InetDiagAttribute::*;
-        match *self {
+        self.value.kind() | self.flags.bits()
+    }
+
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.value.emit_value(out)
+    }
+}
+
+impl InetDiagAttributeValue {
+    fn kind(&self) -> u16 {
+        use self::InetDiagAttributeValue::*;
+        match self {
             LegacyMemInfo(_) => INET_DIAG_MEMINFO,
             TcpInfo(_) => INET_DIAG_INFO,
             Congestion(_) => INET_DIAG_CONG,
@@ -314,47 +356,47 @@ impl netlink_packet_core::Nla for InetDiagAttribute {
             SkV6Only(_) => INET_DIAG_SKV6ONLY,
             Mark(_) => INET_DIAG_MARK,
             ClassId(_) => INET_DIAG_CLASS_ID,
-            Other(ref attr) => attr.kind(),
+            Other(attr) => attr.kind(),
         }
     }
 
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        use self::InetDiagAttribute::*;
-        match *self {
-            LegacyMemInfo(ref value) => value.emit_nested(out)?,
+        use self::InetDiagAttributeValue::*;
+        match self {
+            LegacyMemInfo(value) => value.emit_nested(out)?,
             #[cfg(feature = "rich_nlas")]
-            TcpInfo(ref value) => value.emit_nested(out)?,
+            TcpInfo(value) => value.emit_nested(out)?,
             #[cfg(not(feature = "rich_nlas"))]
-            TcpInfo(ref bytes) => append_bytes(out, &bytes[..]),
-            Congestion(ref s) => {
+            TcpInfo(bytes) => append_bytes(out, &bytes[..]),
+            Congestion(s) => {
                 append_bytes(out, s.as_bytes());
                 out.push(0);
             }
-            Tos(b) | Tc(b) => out.push(b),
+            Tos(b) | Tc(b) => out.push(*b),
             Shutdown(flags) => out.push(flags.bits()),
             Protocol(protocol) => {
-                let value = u8::try_from(protocol).map_err(|_| {
+                let value = u8::try_from(*protocol).map_err(|_| {
                     EncodeError::new(
                         EncodeErrorKind::InvalidValue,
                         format!(
                             "protocol {} cannot be encoded in \
                              INET_DIAG_PROTOCOL",
-                            i32::from(protocol)
+                            i32::from(*protocol)
                         ),
                     )
                 })?;
                 out.push(value);
             }
-            SkV6Only(value) => out.push(value.into()),
-            MemInfo(ref value) => value.emit_nested(out)?,
-            Mark(value) | ClassId(value) => append_u32(out, value),
-            Other(ref attr) => return attr.emit_value(out),
+            SkV6Only(value) => out.push((*value).into()),
+            MemInfo(value) => value.emit_nested(out)?,
+            Mark(value) | ClassId(value) => append_u32(out, *value),
+            Other(attr) => return attr.emit_value(out),
         }
         Ok(())
     }
 }
 
-impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
+impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
         let payload = buf.value();
         Ok(match buf.kind_bare() {
@@ -406,11 +448,19 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
                 parse_u32(payload)
                     .context("invalid INET_DIAG_CLASS_ID value")?,
             ),
-            kind => Self::Other(
-                DefaultNla::parse(buf)
-                    .context(format!("unknown NLA type {kind}"))?,
-            ),
+            _ => {
+                Self::Other(DefaultNla::new(buf.kind_bare(), payload.to_vec()))
+            }
         })
+    }
+}
+
+impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
+    fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        let flags = NlaFlags::from_bits_truncate(buf.kind());
+        let value = InetDiagAttributeValue::parse(buf)
+            .context("failed to parse inet diagnostic attribute")?;
+        Ok(Self { flags, value })
     }
 }
 
