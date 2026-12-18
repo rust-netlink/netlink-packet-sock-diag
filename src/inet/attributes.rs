@@ -4,9 +4,9 @@ use std::{convert::TryFrom, ffi::CStr, mem::size_of};
 
 use bitflags::bitflags;
 use netlink_packet_core::{
-    append_u32, append_u64, parse_string, parse_u32, parse_u64, parse_u8,
-    DecodeError, DefaultNla, EmitWriter, Emitable, EncodeErrorKind,
-    ErrorContext, IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
+    append_u32, append_u64, parse_u32, parse_u64, parse_u8, DecodeError,
+    DefaultNla, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
+    IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -17,6 +17,53 @@ use crate::{
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
+
+const TCP_CA_NAME_MAX_WITH_NUL: usize = 16;
+const TCP_ULP_NAME_MAX_WITH_NUL: usize = 16;
+
+fn parse_utf8_c_string(
+    payload: &[u8],
+    max_with_nul: usize,
+    field: &str,
+) -> Result<String, DecodeError> {
+    if payload.len() > max_with_nul {
+        return Err(DecodeError::from(format!(
+            "{field} is too long: {} bytes including NUL, maximum is \
+             {max_with_nul}",
+            payload.len()
+        )));
+    }
+    let cstr = CStr::from_bytes_with_nul(payload)
+        .map_err(|err| DecodeError::from(format!("invalid {field}: {err}")))?;
+    let value = cstr.to_str().map_err(|err| {
+        DecodeError::from(format!("{field} is not UTF-8: {err}"))
+    })?;
+    Ok(value.to_owned())
+}
+
+fn validate_utf8_c_string(
+    value: &str,
+    max_with_nul: usize,
+    field: &str,
+) -> Result<(), EncodeError> {
+    if value.as_bytes().contains(&0) {
+        return Err(EncodeError::new(
+            EncodeErrorKind::InvalidValue,
+            format!("{field} contains an embedded NUL byte"),
+        ));
+    }
+    if value.len() + 1 > max_with_nul {
+        return Err(EncodeError::new(
+            EncodeErrorKind::InvalidValue,
+            format!(
+                "{field} is too long: {} bytes with NUL, maximum is \
+                 {max_with_nul}",
+                value.len() + 1
+            ),
+        ));
+    }
+    Ok(())
+}
 #[derive(
     Debug,
     PartialEq,
@@ -541,12 +588,11 @@ impl Nla for InetUlpInfoAttribute {
                 Ok(())
             }
             InetUlpInfoAttributeValue::Name(name) => {
-                if name.as_bytes().contains(&0) {
-                    return Err(EncodeError::new(
-                        EncodeErrorKind::InvalidValue,
-                        "ULP name contains an embedded NUL byte",
-                    ));
-                }
+                validate_utf8_c_string(
+                    name,
+                    TCP_ULP_NAME_MAX_WITH_NUL,
+                    "INET_ULP_INFO_NAME",
+                )?;
                 append_bytes(out, name.as_bytes());
                 out.push(0);
                 Ok(())
@@ -580,18 +626,11 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetUlpInfoAttribute {
                 InetUlpInfoAttributeValue::Unspec(payload.to_vec())
             }
             INET_ULP_INFO_NAME => {
-                let cstr =
-                    CStr::from_bytes_with_nul(payload).map_err(|err| {
-                        DecodeError::from(format!(
-                            "invalid INET_ULP_INFO_NAME: {err}"
-                        ))
-                    })?;
-                let name = cstr.to_str().map_err(|err| {
-                    DecodeError::from(format!(
-                        "INET_ULP_INFO_NAME is not UTF-8: {err}"
-                    ))
-                })?;
-                InetUlpInfoAttributeValue::Name(name.to_owned())
+                InetUlpInfoAttributeValue::Name(parse_utf8_c_string(
+                    payload,
+                    TCP_ULP_NAME_MAX_WITH_NUL,
+                    "INET_ULP_INFO_NAME",
+                )?)
             }
             INET_ULP_INFO_TLS => InetUlpInfoAttributeValue::Tls(
                 InetUlpTlsInfo::new(payload.to_vec()),
@@ -1073,6 +1112,11 @@ impl InetDiagAttributeValue {
             LegacyMemInfo(value) => value.emit_nested(out)?,
             TcpInfo(value) => value.emit_nested(out)?,
             Congestion(s) => {
+                validate_utf8_c_string(
+                    s,
+                    TCP_CA_NAME_MAX_WITH_NUL,
+                    "INET_DIAG_CONG",
+                )?;
                 append_bytes(out, s.as_bytes());
                 out.push(0);
             }
@@ -1116,10 +1160,11 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
                 let err = "invalid INET_DIAG_INFO value";
                 Self::TcpInfo(TcpInfo::parse(payload).context(err)?)
             }
-            INET_DIAG_CONG => Self::Congestion(
-                parse_string(payload)
-                    .context("invalid INET_DIAG_CONG value")?,
-            ),
+            INET_DIAG_CONG => Self::Congestion(parse_utf8_c_string(
+                payload,
+                TCP_CA_NAME_MAX_WITH_NUL,
+                "INET_DIAG_CONG",
+            )?),
             INET_DIAG_TOS => Self::Tos(
                 parse_u8(payload).context("invalid INET_DIAG_TOS value")?,
             ),

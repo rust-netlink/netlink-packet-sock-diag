@@ -18,6 +18,8 @@ use crate::{
     types::{NlaFlags, ShutdownFlags},
 };
 
+const UNIX_PATH_MAX: usize = 108;
+
 #[derive(Debug, Eq, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum UnixDiagName {
@@ -41,25 +43,28 @@ impl UnixDiagName {
 
 impl Default for UnixDiagName {
     fn default() -> Self {
-        Self::Pathname(OsString::new())
+        Self::Abstract(Vec::new())
     }
 }
 
 impl<T: AsRef<[u8]>> Parseable<T> for UnixDiagName {
     fn parse(buf: &T) -> Result<Self, DecodeError> {
         let buf = buf.as_ref();
+        if buf.len() > UNIX_PATH_MAX {
+            return Err(DecodeError::from(format!(
+                "Unix address is too long: {} bytes, maximum is \
+                 {UNIX_PATH_MAX}",
+                buf.len()
+            )));
+        }
         if let Some((0, address)) = buf.split_first() {
             Ok(UnixDiagName::Abstract(address.to_owned()))
         } else {
+            let pathname = CStr::from_bytes_with_nul(buf).map_err(|err| {
+                DecodeError::from(format!("invalid Unix pathname: {err}"))
+            })?;
             Ok(UnixDiagName::Pathname(OsString::from_vec(
-                CStr::from_bytes_with_nul(buf)
-                    .map_err(|e| {
-                        DecodeError::from(format!(
-                            "pathname is not null-terminated: {e}"
-                        ))
-                    })?
-                    .to_owned()
-                    .into(),
+                pathname.to_bytes().to_vec(),
             )))
         }
     }
@@ -69,10 +74,44 @@ impl Emitable for UnixDiagName {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             UnixDiagName::Pathname(pathname) => {
-                append_bytes(out, pathname.as_bytes());
+                let bytes = pathname.as_bytes();
+                if bytes.is_empty() {
+                    return Err(EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        "Unix pathname cannot be empty",
+                    ));
+                }
+                if bytes.contains(&0) {
+                    return Err(EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        "Unix pathname contains an embedded NUL byte",
+                    ));
+                }
+                if bytes.len() + 1 > UNIX_PATH_MAX {
+                    return Err(EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        format!(
+                            "Unix pathname is too long: {} bytes with NUL, \
+                             maximum is {UNIX_PATH_MAX}",
+                            bytes.len() + 1
+                        ),
+                    ));
+                }
+                append_bytes(out, bytes);
                 out.push(0);
             }
             UnixDiagName::Abstract(address) => {
+                if address.len() + 1 > UNIX_PATH_MAX {
+                    return Err(EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        format!(
+                            "Unix abstract address is too long: {} bytes \
+                             including leading NUL, maximum is \
+                             {UNIX_PATH_MAX}",
+                            address.len() + 1
+                        ),
+                    ));
+                }
                 out.push(0);
                 append_bytes(out, address);
             }
