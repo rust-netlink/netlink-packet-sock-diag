@@ -10,7 +10,7 @@ use netlink_packet_core::{
 use crate::{
     constants::*,
     inet::{
-        attributes::{InetDiagAttribute, InetDiagAttributeValue},
+        attributes::{InetDiagAttribute, InetDiagAttributeValue, MemInfo},
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
         IpProtocol, ShutdownFlags, SocketCookie, SocketId, SocketIdV4,
         SocketIdV6, SocketState, StateFlags, Timer,
@@ -307,4 +307,68 @@ fn request_header_and_response_builders_cover_default_construction() {
         InetDiagAttributeValue::Shutdown(ShutdownFlags::empty()).into(),
     );
     assert_eq!(response.attributes.len(), 1);
+}
+
+// `INET_DIAG_SKMEMINFO` attribute extracted from a Linux 7.3.9 `nlmon`
+// capture of `ss -4 -tanime --cgroup --inet-sockopt`.
+const SKMEMINFO_NLA_CAPTURE: &[u8] = &[
+    0x28, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn skmeminfo_current_capture_and_legacy_prefixes_round_trip() {
+    let buffer = NlaBuffer::new(SKMEMINFO_NLA_CAPTURE).unwrap();
+    let attribute = InetDiagAttribute::parse(&buffer).unwrap();
+    let InetDiagAttributeValue::MemInfo(mem_info) = &attribute.value else {
+        panic!("expected SKMEMINFO");
+    };
+    assert_eq!(mem_info.receive_queue, 0);
+    assert_eq!(mem_info.receive_queue_max, 131_072);
+    assert_eq!(mem_info.bottom_send_queues, 0);
+    assert_eq!(mem_info.send_queue_max, 16_384);
+    assert_eq!(mem_info.backlog_queue_length, Some(0));
+    assert_eq!(mem_info.drops, Some(0));
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, SKMEMINFO_NLA_CAPTURE);
+
+    for (words, backlog, drops) in [(7, None, None), (8, Some(0), None)] {
+        let payload_len = words * 4;
+        let mut legacy = SKMEMINFO_NLA_CAPTURE[..4 + payload_len].to_vec();
+        legacy[..2].copy_from_slice(&((4 + payload_len) as u16).to_ne_bytes());
+
+        let buffer = NlaBuffer::new(&legacy).unwrap();
+        let parsed = InetDiagAttribute::parse(&buffer).unwrap();
+        let InetDiagAttributeValue::MemInfo(mem_info) = &parsed.value else {
+            panic!("expected legacy SKMEMINFO");
+        };
+        assert_eq!(mem_info.backlog_queue_length, backlog);
+        assert_eq!(mem_info.drops, drops);
+
+        let mut emitted = Vec::new();
+        parsed.emit(&mut emitted).unwrap();
+        assert_eq!(emitted, legacy);
+    }
+}
+
+#[test]
+fn skmeminfo_rejects_partial_optional_word_combinations() {
+    for len in [0, 24, 30, 40] {
+        assert!(MemInfo::parse(&vec![0; len]).is_err());
+    }
+
+    let invalid = MemInfo::default().with_drops(3);
+    let mut emitted = Vec::new();
+    assert!(invalid.emit(&mut emitted).is_err());
+
+    let valid = MemInfo::default()
+        .with_backlog_queue_length(2)
+        .with_drops(3);
+    let mut emitted = Vec::new();
+    valid.emit(&mut emitted).unwrap();
+    assert_eq!(MemInfo::parse(&emitted).unwrap(), valid);
 }
