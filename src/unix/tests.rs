@@ -7,7 +7,7 @@ use smallvec::smallvec;
 use crate::{
     constants::*,
     unix::{
-        nlas::{Nla, UnixDiagName},
+        nlas::{Nla, UnixDiagName, Vfs},
         ShowFlags, StateFlags, UnixRequest, UnixResponse, UnixResponseHeader,
     },
 };
@@ -157,6 +157,20 @@ fn connected_socket_uses_second_rqlen_word_for_send_queue() {
 
     assert_eq!(response.receive_queue_size(), Some(17));
     assert_eq!(response.send_queue_size(), Some(29));
+}
+
+#[test]
+fn vfs_fields_are_accessible() {
+    let vfs = Vfs {
+        inode: 42,
+        device: 7,
+    };
+    let mut response = (*ESTABLISHED).clone();
+    response.nlas = smallvec![Nla::Vfs(vfs)];
+
+    assert_eq!(response.vfs(), Some(&vfs));
+    assert_eq!(vfs.inode, 42);
+    assert_eq!(vfs.device, 7);
 }
 
 #[test]
