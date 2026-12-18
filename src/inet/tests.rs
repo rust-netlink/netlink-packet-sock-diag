@@ -591,6 +591,14 @@ const ULP_INFO_MPTCP_CAPTURE: &[u8] = &[
     0x06, 0x00, 0x07, 0x00, 0x01, 0x00, 0x00, 0x00,
 ];
 
+// Linux 7.3.9 `nlmon` capture of an `INET_DIAG_SK_BPF_STORAGES`
+// response emitted for `ss --bpf-maps -4 -tln`.
+const BPF_STORAGES_RESPONSE_NLA: &[u8] = &[
+    0x1c, 0x00, 0x14, 0x80, 0x18, 0x00, 0x01, 0x80, 0x08, 0x00, 0x02, 0x00,
+    0x18, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x03, 0x00, 0x88, 0x77, 0x66, 0x55,
+    0x44, 0x33, 0x22, 0x11,
+];
+
 #[test]
 fn nested_tls_ulp_from_nlmon_capture_round_trips() {
     let attribute = InetDiagAttribute::parse(
@@ -687,6 +695,36 @@ fn bpf_storage_entries_round_trip_with_nested_attributes() {
         storage.map_value().unwrap().as_bytes(),
         &[0xaa, 0xbb, 0xcc, 0xdd]
     );
+}
+
+#[test]
+fn nested_bpf_storages_from_nlmon_capture_round_trip() {
+    let attribute = InetDiagAttribute::parse(
+        &NlaBuffer::new(BPF_STORAGES_RESPONSE_NLA).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(attribute.flags, NlaFlags::NESTED);
+
+    let InetDiagAttributeValue::SkBpfStorages(storages) = &attribute.value
+    else {
+        panic!("expected BPF storages");
+    };
+    assert_eq!(storages.attributes.len(), 1);
+    assert_eq!(storages.attributes[0].flags, NlaFlags::NESTED);
+    let InetDiagSkBpfStorageEntryValue::Storage(storage) =
+        &storages.attributes[0].value
+    else {
+        panic!("expected storage entry");
+    };
+    assert_eq!(storage.map_id(), Some(24));
+    assert_eq!(
+        storage.map_value().unwrap().as_bytes(),
+        &[0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
+    );
+
+    let mut emitted = Vec::new();
+    attribute.emit(&mut emitted).unwrap();
+    assert_eq!(emitted, BPF_STORAGES_RESPONSE_NLA);
 }
 
 #[test]
