@@ -240,7 +240,7 @@ pub(crate) struct MemInfoBuffer {
 // ///     -> sock_alloc_send_pskb()
 // ///     -> skb_set_owner_w()
 // ///     -> refcount_add(size, &sk->sk_wmem_alloc);
-/// ```
+// /// ```
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
 pub struct MemInfo {
     /// Value of `SO_RCVBUF`, although it does not have any effect on
