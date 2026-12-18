@@ -261,6 +261,12 @@ fn socket_id_constructors_make_cookie_roles_explicit() {
     ));
     assert_eq!(exact.family(), AddressFamily::Inet6);
     assert_eq!(exact.cookie(), captured_cookie);
+    assert_eq!(exact.interface_id(), 7);
+    assert_eq!(
+        SocketId::v4_exact(SocketIdV4::dump().with_interface_id(9))
+            .interface_id(),
+        9
+    );
 }
 
 fn assert_nla_flag_round_trip(kind: u16, value: &[u8]) -> InetDiagAttribute {
