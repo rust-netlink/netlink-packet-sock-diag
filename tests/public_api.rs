@@ -18,11 +18,11 @@ use netlink_packet_sock_diag::{
             InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
             InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
             InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
-            InetDiagSkBpfStorages, InetDiagSocketExtendedOptionFlags,
-            InetDiagSocketOptionFlags, InetDiagSocketOptions,
-            InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
-            InetUlpInfoAttributeValue, InetUlpMptcpInfo, InetUlpTlsInfo,
-            LegacyMemInfo, MemInfo,
+            InetDiagSkBpfStorages, InetDiagSkV6Only,
+            InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
+            InetDiagSocketOptions, InetSkBpfStorageValue, InetUlpInfo,
+            InetUlpInfoAttribute, InetUlpInfoAttributeValue, InetUlpMptcpInfo,
+            InetUlpTlsInfo, LegacyMemInfo, MemInfo,
         },
         request_attributes::{
             InetDiagBpfStorageRequest, InetDiagBpfStorageRequestValue,
@@ -575,6 +575,12 @@ fn public_inet_request_and_response_builders_round_trip() {
     assert_eq!(InetDiagSkBpfStorageEntry::default().kind(), 0);
     assert_eq!(bpf_storages.attributes.len(), 2);
 
+    assert_eq!(InetDiagSkV6Only::default(), InetDiagSkV6Only::DISABLED);
+    assert_eq!(InetDiagSkV6Only::from(true), InetDiagSkV6Only::ENABLED);
+    assert!(!InetDiagSkV6Only::DISABLED.is_v6_only());
+    assert!(InetDiagSkV6Only::new(0x7f).is_v6_only());
+    assert_eq!(u8::from(InetDiagSkV6Only::new(0x7f)), 0x7f);
+
     let response_attribute_values = vec![
         InetDiagAttributeValue::LegacyMemInfo(legacy_mem),
         InetDiagAttributeValue::TcpInfo(TcpInfo::new()),
@@ -586,7 +592,7 @@ fn public_inet_request_and_response_builders_round_trip() {
             ShutdownFlags::RECEIVE | ShutdownFlags::from_bits_retain(0x80),
         ),
         InetDiagAttributeValue::Protocol(IpProtocol::Tcp),
-        InetDiagAttributeValue::SkV6Only(true),
+        InetDiagAttributeValue::SkV6Only(InetDiagSkV6Only::ENABLED),
         InetDiagAttributeValue::Mark(16),
         InetDiagAttributeValue::ClassId(17),
         InetDiagAttributeValue::UlpInfo(ulp_info),

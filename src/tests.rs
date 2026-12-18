@@ -11,7 +11,7 @@ use crate::{
     constants::*,
     inet::{
         attributes::InetDiagAttributeValue as InetAttributeValue,
-        InetDiagRequestAttributeValue as InetRequestValue,
+        InetDiagRequestAttributeValue as InetRequestValue, InetDiagSkV6Only,
         InetDiagSocketOptionFlags, InetResponseHeader, IpProtocol, RawProtocol,
         SocketCookie, SocketId, SocketIdV6, SocketState, Timer,
     },
@@ -220,13 +220,8 @@ fn inet6_response_from_nlmon_capture_round_trips() {
     assert!(response.attributes.iter().any(|attribute| {
         attribute.value == InetAttributeValue::Shutdown(ShutdownFlags::empty())
     }));
-    assert!(
-        response
-            .attributes
-            .iter()
-            .any(|attribute| attribute.value
-                == InetAttributeValue::SkV6Only(true))
-    );
+    assert!(response.attributes.iter().any(|attribute| attribute.value
+        == InetAttributeValue::SkV6Only(InetDiagSkV6Only::ENABLED)));
     assert_eq!(response.cgroup_id(), Some(0xe098));
     let options = response.socket_options().unwrap();
     assert_eq!(
@@ -243,6 +238,44 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             .count(),
         0
     );
+}
+
+#[test]
+fn skv6only_preserves_unknown_wire_bytes_from_nlmon_capture() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let mut payload = INET6_LISTENER_RESPONSE.to_vec();
+    let marker = [
+        0x05,
+        0x00,
+        INET_DIAG_SKV6ONLY as u8,
+        (INET_DIAG_SKV6ONLY >> 8) as u8,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+    ];
+    let offset = payload
+        .windows(marker.len())
+        .position(|window| window == marker)
+        .expect("capture must contain INET_DIAG_SKV6ONLY");
+    payload[offset + 4] = 0x7f;
+
+    let SockDiagMessage::InetResponse(response) =
+        assert_round_trip(&payload, &header)
+    else {
+        panic!("expected an INET response");
+    };
+    let sk_v6_only = response
+        .attributes
+        .iter()
+        .find_map(|attribute| match &attribute.value {
+            InetAttributeValue::SkV6Only(value) => Some(*value),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sk_v6_only, InetDiagSkV6Only::new(0x7f));
+    assert_eq!(sk_v6_only.as_u8(), 0x7f);
+    assert!(sk_v6_only.is_v6_only());
 }
 
 #[test]
