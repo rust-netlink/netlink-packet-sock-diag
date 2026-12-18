@@ -3,9 +3,9 @@
 use std::convert::TryFrom;
 
 use netlink_packet_core::{
-    DecodeError, DefaultMessage, EmitWriter, Emitable, EncodeError,
-    ErrorContext, NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload,
-    Parseable, ParseableParametrized, NLM_F_REQUEST,
+    append_bytes, DecodeError, DefaultMessage, EmitWriter, Emitable,
+    EncodeError, ErrorContext, NetlinkDeserializable, NetlinkHeader,
+    NetlinkMessagePayload, Parseable, ParseableParametrized, NLM_F_REQUEST,
 };
 
 use crate::{inet, unix};
@@ -283,8 +283,9 @@ impl NetlinkDeserializable for SockDiagMessage {
 pub enum SockDiagDestroy {
     /// Destroy the inet socket identified by this request.
     Inet(inet::InetRequest),
-    /// An address family this crate does not specifically support.
-    Other(DefaultMessage),
+    /// The exact payload of a destroy request for an address family this
+    /// crate does not specifically support.
+    Other(Vec<u8>),
 }
 
 impl SockDiagDestroy {
@@ -319,7 +320,7 @@ impl SockDiagDestroy {
             SockDiagMessage::Other(message)
                 if message.message_type() == SOCK_DESTROY =>
             {
-                Ok(Self::Other(message))
+                Ok(Self::Other(message.payload().to_vec()))
             }
             SockDiagMessage::Other(message) => Err(format!(
                 "message type {} is not SOCK_DESTROY ({SOCK_DESTROY})",
@@ -355,7 +356,10 @@ impl Emitable for SockDiagDestroy {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         match self {
             Self::Inet(request) => request.emit_nested(out),
-            Self::Other(message) => message.emit_nested(out),
+            Self::Other(payload) => {
+                append_bytes(out, payload);
+                Ok(())
+            }
         }
     }
 }
@@ -385,9 +389,9 @@ impl NetlinkDeserializable for SockDiagDestroy {
         }
 
         match SockDiagMessage::parse_request(payload)? {
-            SockDiagMessage::Other(message) => Ok(Self::Other(
-                DefaultMessage::new(SOCK_DESTROY, message.payload().to_vec()),
-            )),
+            SockDiagMessage::Other(message) => {
+                Ok(Self::Other(message.payload().to_vec()))
+            }
             message => Self::try_from_message(message),
         }
     }
@@ -397,7 +401,7 @@ impl NetlinkDeserializable for SockDiagDestroy {
 mod tests {
     use netlink_packet_core::{
         DefaultMessage, Emitable, NetlinkDeserializable, NetlinkHeader,
-        NLM_F_DUMP, NLM_F_REQUEST,
+        NetlinkMessagePayload, NLM_F_DUMP, NLM_F_REQUEST,
     };
 
     use super::SockDiagMessage;
@@ -515,7 +519,8 @@ mod tests {
         let header = netlink_header(SOCK_DESTROY, NLM_F_REQUEST);
 
         let parsed = SockDiagDestroy::deserialize(&header, &payload).unwrap();
-        assert!(matches!(parsed, SockDiagDestroy::Other(_)));
+        assert_eq!(parsed, SockDiagDestroy::Other(payload.clone()));
+        assert_eq!(parsed.message_type(), SOCK_DESTROY);
         assert_eq!(emit(&parsed), payload);
     }
 

@@ -934,10 +934,7 @@ fn public_message_context_and_destroy_apis_round_trip() {
         destroy
     );
 
-    let opaque_destroy = SockDiagDestroy::Other(DefaultMessage::new(
-        SOCK_DESTROY,
-        vec![0xaa, 0xbb],
-    ));
+    let opaque_destroy = SockDiagDestroy::Other(vec![0xaa, 0xbb]);
     assert_eq!(opaque_destroy.as_inet(), None);
     assert_eq!(opaque_destroy.message_type(), SOCK_DESTROY);
     assert_eq!(
@@ -946,11 +943,9 @@ fn public_message_context_and_destroy_apis_round_trip() {
             &[AF_PACKET, 0],
         )
         .unwrap(),
-        SockDiagDestroy::Other(DefaultMessage::new(
-            SOCK_DESTROY,
-            vec![AF_PACKET, 0],
-        ))
+        SockDiagDestroy::Other(vec![AF_PACKET, 0])
     );
+    assert_eq!(emit(&opaque_destroy), [0xaa, 0xbb]);
     assert!(SockDiagDestroy::deserialize(
         &header(SOCK_DESTROY, 0),
         &destroy_payload,
