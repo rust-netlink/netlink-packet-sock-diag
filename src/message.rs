@@ -9,6 +9,75 @@ use netlink_packet_core::{
 use crate::constants::*;
 use crate::{inet, unix, SOCK_DESTROY, SOCK_DIAG_BY_FAMILY};
 
+/// Direction of a sock-diag netlink message.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub enum SockDiagDirection {
+    /// A request sent by user space.
+    Request,
+    /// A reply sent by the kernel.
+    Response,
+}
+
+impl Default for SockDiagDirection {
+    fn default() -> Self {
+        Self::Response
+    }
+}
+
+/// Explicit context required to disambiguate sock-diag messages.
+///
+/// `SOCK_DIAG_BY_FAMILY` uses the same message type for requests and
+/// responses, so the message type alone is not sufficient for decoding.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[non_exhaustive]
+pub struct SockDiagParseContext {
+    /// Netlink message type (`nlmsg_type`).
+    pub message_type: u16,
+    /// Whether the payload is a request or response.
+    pub direction: SockDiagDirection,
+}
+
+impl SockDiagParseContext {
+    /// Construct a context from a message type and explicit direction.
+    pub const fn new(message_type: u16, direction: SockDiagDirection) -> Self {
+        Self {
+            message_type,
+            direction,
+        }
+    }
+
+    /// Construct a request context.
+    pub const fn request(message_type: u16) -> Self {
+        Self::new(message_type, SockDiagDirection::Request)
+    }
+
+    /// Construct a response context.
+    pub const fn response(message_type: u16) -> Self {
+        Self::new(message_type, SockDiagDirection::Response)
+    }
+
+    /// Derive the direction from netlink message flags.
+    pub const fn from_flags(message_type: u16, flags: u16) -> Self {
+        if flags & NLM_F_REQUEST != 0 {
+            Self::request(message_type)
+        } else {
+            Self::response(message_type)
+        }
+    }
+
+    /// Derive the context from a complete netlink header.
+    pub fn from_header(header: &NetlinkHeader) -> Self {
+        Self::from_flags(header.message_type, header.flags)
+    }
+}
+
+impl Default for SockDiagParseContext {
+    fn default() -> Self {
+        Self::response(SOCK_DIAG_BY_FAMILY)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub enum SockDiagMessage {
@@ -38,19 +107,17 @@ impl SockDiagMessage {
 
     /// Parse a `SOCK_DIAG_BY_FAMILY` request payload.
     pub fn parse_request(payload: &[u8]) -> Result<Self, DecodeError> {
-        Self::parse_with_direction(
+        Self::parse_with_context(
             payload,
-            SOCK_DIAG_BY_FAMILY,
-            Direction::Request,
+            SockDiagParseContext::request(SOCK_DIAG_BY_FAMILY),
         )
     }
 
     /// Parse a `SOCK_DIAG_BY_FAMILY` response payload.
     pub fn parse_response(payload: &[u8]) -> Result<Self, DecodeError> {
-        Self::parse_with_direction(
+        Self::parse_with_context(
             payload,
-            SOCK_DIAG_BY_FAMILY,
-            Direction::Response,
+            SockDiagParseContext::response(SOCK_DIAG_BY_FAMILY),
         )
     }
 
@@ -65,12 +132,22 @@ impl SockDiagMessage {
         message_type: u16,
         flags: u16,
     ) -> Result<Self, DecodeError> {
-        let direction = if flags & NLM_F_REQUEST != 0 {
-            Direction::Request
-        } else {
-            Direction::Response
-        };
-        Self::parse_with_direction(payload, message_type, direction)
+        Self::parse_with_context(
+            payload,
+            SockDiagParseContext::from_flags(message_type, flags),
+        )
+    }
+
+    /// Parse a payload using an explicit message type and direction.
+    pub fn parse_with_context(
+        payload: &[u8],
+        context: SockDiagParseContext,
+    ) -> Result<Self, DecodeError> {
+        Self::parse_with_direction(
+            payload,
+            context.message_type,
+            context.direction,
+        )
     }
 
     pub fn message_type(&self) -> u16 {
@@ -83,7 +160,7 @@ impl SockDiagMessage {
     fn parse_with_direction(
         payload: &[u8],
         message_type: u16,
-        direction: Direction,
+        direction: SockDiagDirection,
     ) -> Result<Self, DecodeError> {
         if message_type != SOCK_DIAG_BY_FAMILY {
             return Ok(SockDiagMessage::Other(DefaultMessage::new(
@@ -102,26 +179,27 @@ impl SockDiagMessage {
 
         let family = payload[0];
         let message = match (direction, family) {
-            (Direction::Request, AF_INET) | (Direction::Request, AF_INET6) => {
+            (SockDiagDirection::Request, AF_INET)
+            | (SockDiagDirection::Request, AF_INET6) => {
                 let err = "invalid AF_INET or AF_INET6 request";
                 SockDiagMessage::InetRequest(
                     inet::InetRequest::parse(payload).context(err)?,
                 )
             }
-            (Direction::Request, AF_UNIX) => {
+            (SockDiagDirection::Request, AF_UNIX) => {
                 let err = "invalid AF_UNIX request";
                 SockDiagMessage::UnixRequest(
                     unix::UnixRequest::parse(payload).context(err)?,
                 )
             }
-            (Direction::Response, AF_INET)
-            | (Direction::Response, AF_INET6) => {
+            (SockDiagDirection::Response, AF_INET)
+            | (SockDiagDirection::Response, AF_INET6) => {
                 let err = "invalid AF_INET or AF_INET6 response";
                 SockDiagMessage::InetResponse(Box::new(
                     inet::InetResponse::parse(payload).context(err)?,
                 ))
             }
-            (Direction::Response, AF_UNIX) => {
+            (SockDiagDirection::Response, AF_UNIX) => {
                 let err = "invalid AF_UNIX response";
                 SockDiagMessage::UnixResponse(Box::new(
                     unix::UnixResponse::parse(payload).context(err)?,
@@ -138,21 +216,12 @@ impl SockDiagMessage {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Direction {
-    Request,
-    Response,
-}
-
-impl ParseableParametrized<[u8], u16> for SockDiagMessage {
+impl ParseableParametrized<[u8], SockDiagParseContext> for SockDiagMessage {
     fn parse_with_param(
         buf: &[u8],
-        message_type: u16,
+        context: SockDiagParseContext,
     ) -> Result<Self, DecodeError> {
-        // The parameter carries only the message type. Header-aware callers
-        // should use `NetlinkDeserializable` so request messages are
-        // recognised from `NLM_F_REQUEST`.
-        Self::parse_with_direction(buf, message_type, Direction::Response)
+        Self::parse_with_context(buf, context)
     }
 }
 
@@ -182,10 +251,9 @@ impl NetlinkDeserializable for SockDiagMessage {
         header: &NetlinkHeader,
         payload: &[u8],
     ) -> Result<Self, DecodeError> {
-        SockDiagMessage::parse_with_flags(
+        SockDiagMessage::parse_with_context(
             payload,
-            header.message_type,
-            header.flags,
+            SockDiagParseContext::from_header(header),
         )
     }
 }
