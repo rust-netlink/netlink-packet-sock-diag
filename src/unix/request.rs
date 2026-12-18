@@ -2,6 +2,7 @@
 
 use std::mem::size_of;
 
+use bitflags::bitflags;
 use netlink_packet_core::{DecodeError, EmitWriter, Emitable, Parseable};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
@@ -20,7 +21,7 @@ use netlink_packet_core::{append_bytes, EncodeError};
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct UnixRequestBuffer {
+pub(crate) struct UnixRequestBuffer {
     // The address family; it should be set to `AF_UNIX`
     family: u8,
     // This field should be set to `0`

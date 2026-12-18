@@ -28,7 +28,7 @@ const UNIX_RESPONSE_HEADER_LEN: usize = size_of::<UnixResponseBuffer>();
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct UnixResponseBuffer {
+pub(crate) struct UnixResponseBuffer {
     family: u8,
     kind: u8,
     state: u8,
@@ -213,7 +213,7 @@ impl Parseable<[u8]> for UnixResponse {
         let header =
             UnixResponseHeader::parse(&payload[..UNIX_RESPONSE_HEADER_LEN])
                 .context("failed to parse unix response header")?;
-        let mut nlas = smallvec![];
+        let mut nlas = SmallVec::new();
         for nla_buf in NlasIterator::new(&payload[UNIX_RESPONSE_HEADER_LEN..])?
         {
             nlas.push(

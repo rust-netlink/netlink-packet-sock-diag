@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 mod request;
-pub use self::request::*;
-
 mod response;
-pub use self::response::*;
 
 pub mod nlas;
+
+pub use self::{
+    request::{ShowFlags, StateFlags, UnixRequest},
+    response::{UnixResponse, UnixResponseHeader},
+};
 
 #[cfg(test)]
 mod tests;

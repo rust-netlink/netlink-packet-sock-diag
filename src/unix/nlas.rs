@@ -120,7 +120,7 @@ pub enum Nla {
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct VfsBuffer {
+pub(crate) struct VfsBuffer {
     inode: u32,
     device: u32,
 }
@@ -174,7 +174,7 @@ impl Emitable for Vfs {
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct MemInfoBuffer {
+pub(crate) struct MemInfoBuffer {
     unused_sk_rmem_alloc: u32,
     so_rcvbuf: u32,
     unused_sk_wmem_queued: u32,

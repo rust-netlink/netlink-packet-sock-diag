@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: MIT
 
-mod socket_id;
-pub use self::socket_id::*;
-
 mod request;
-pub use self::request::*;
-
 mod response;
-pub use self::response::*;
+mod socket_id;
 
 pub mod nlas;
+
+pub use self::{
+    request::{ExtensionFlags, InetRequest, StateFlags},
+    response::{InetResponse, InetResponseHeader, Timer},
+    socket_id::SocketId,
+};
 
 #[cfg(test)]
 mod tests;

@@ -5,7 +5,9 @@ use std::{
     time::Duration,
 };
 
+use lazy_static::lazy_static;
 use netlink_packet_core::{Emitable, Parseable};
+use smallvec::smallvec;
 
 use crate::{
     constants::*,

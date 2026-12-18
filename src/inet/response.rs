@@ -9,7 +9,7 @@ use netlink_packet_core::{
 use smallvec::SmallVec;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::inet::{nlas::Nla, SocketId, SocketIdBuffer};
+use crate::inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 /// The type of timer that is currently active for a TCP socket.
@@ -39,7 +39,7 @@ const INET_RESPONSE_HEADER_LEN: usize = size_of::<InetResponseBuffer>();
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct InetResponseBuffer {
+pub(crate) struct InetResponseBuffer {
     family: u8,
     state: u8,
     timer: u8,
@@ -190,7 +190,7 @@ impl Parseable<[u8]> for InetResponse {
         let header =
             InetResponseHeader::parse(&payload[..INET_RESPONSE_HEADER_LEN])
                 .context("failed to parse inet response header")?;
-        let mut nlas = smallvec![];
+        let mut nlas = SmallVec::new();
         for nla_buf in NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?
         {
             nlas.push(

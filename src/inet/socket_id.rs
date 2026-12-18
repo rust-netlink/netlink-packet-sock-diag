@@ -25,7 +25,7 @@ use netlink_packet_core::{append_bytes, EncodeError};
     Unaligned,
 )]
 #[repr(C, packed)]
-pub struct SocketIdBuffer {
+pub(crate) struct SocketIdBuffer {
     source_port: u16,
     destination_port: u16,
     source_address: [u8; 16],
