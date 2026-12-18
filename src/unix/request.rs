@@ -120,7 +120,9 @@ bitflags! {
     /// Bitmask that defines a filter of UNIX socket states
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
     pub struct StateFlags: u32 {
+        /// Include established sockets.
         const ESTABLISHED = 1 << TCP_ESTABLISHED;
+        /// Include listening sockets.
         const LISTEN = 1 << TCP_LISTEN;
     }
 }
@@ -130,12 +132,19 @@ bitflags! {
     /// report. Supported values are the `UDIAG_SHOW_*` constants.
     #[derive(Debug, PartialEq, Eq, Clone, Copy, Default)]
     pub struct ShowFlags: u32 {
+        /// Request `UNIX_DIAG_NAME`.
         const NAME = UDIAG_SHOW_NAME;
+        /// Request `UNIX_DIAG_VFS`.
         const VFS = UDIAG_SHOW_VFS;
+        /// Request `UNIX_DIAG_PEER`.
         const PEER = UDIAG_SHOW_PEER;
+        /// Request `UNIX_DIAG_ICONS`.
         const ICONS = UDIAG_SHOW_ICONS;
+        /// Request `UNIX_DIAG_RQLEN`.
         const RQLEN = UDIAG_SHOW_RQLEN;
+        /// Request `UNIX_DIAG_MEMINFO`.
         const MEMINFO = UDIAG_SHOW_MEMINFO;
+        /// Request `UNIX_DIAG_UID`.
         const UID = UDIAG_SHOW_UID;
     }
 }

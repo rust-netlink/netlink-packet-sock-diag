@@ -20,6 +20,7 @@ use crate::{
 
 const UNIX_PATH_MAX: usize = 108;
 
+/// Bound name of a Unix-domain socket.
 #[derive(Debug, Eq, PartialEq, Clone)]
 #[non_exhaustive]
 pub enum UnixDiagName {
@@ -235,6 +236,7 @@ pub(crate) struct VfsBuffer {
     device: u32,
 }
 
+/// Filesystem identity reported by `UNIX_DIAG_VFS`.
 #[derive(Debug, Eq, PartialEq, Clone, Copy, Default)]
 #[non_exhaustive]
 pub struct Vfs {
@@ -250,6 +252,7 @@ impl Vfs {
         Self { inode, device }
     }
 
+    /// Parse the `struct unix_diag_vfs` inode and device fields.
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) = VfsBuffer::ref_from_prefix(payload).map_err(|_| {
             DecodeError::buffer_too_small(payload.len(), size_of::<VfsBuffer>())
@@ -353,6 +356,7 @@ impl MemInfo {
         self
     }
 
+    /// Parse a seven-, eight-, or nine-word `UNIX_DIAG_MEMINFO` payload.
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let expected_lengths = [
             Self::WORDS_WITHOUT_BACKLOG * size_of::<u32>(),

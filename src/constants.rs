@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 
+//! Linux UAPI constants for the `sock_diag` protocol.
+//!
+//! Names and values mirror the kernel headers. Individual constants omit
+//! rustdoc because their UAPI names are self-describing.
+#![allow(missing_docs)]
+
 pub const SOCK_DIAG_BY_FAMILY: u16 = 20;
 pub const SOCK_DESTROY: u16 = 21;
 

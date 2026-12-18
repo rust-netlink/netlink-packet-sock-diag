@@ -52,6 +52,7 @@ pub struct UnixResponseHeader {
     pub state: SocketState,
     /// Socket inode number.
     pub inode: u32,
+    /// Opaque kernel socket cookie.
     pub cookie: [u8; 8],
 }
 
@@ -156,10 +157,13 @@ impl Emitable for UnixResponseHeader {
     }
 }
 
+/// A decoded Unix-domain sock-diag response.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub struct UnixResponse {
+    /// Fixed response header.
     pub header: UnixResponseHeader,
+    /// Attributes decoded according to the Unix response type space.
     pub attributes: Vec<UnixDiagAttribute>,
 }
 
@@ -187,6 +191,7 @@ impl UnixResponse {
         self
     }
 
+    /// Return the peer inode reported by `UNIX_DIAG_PEER`.
     pub fn peer(&self) -> Option<u32> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Peer(inode) = &attribute.value {
@@ -197,6 +202,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return the bound name reported by `UNIX_DIAG_NAME`.
     pub fn name(&self) -> Option<&UnixDiagName> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Name(name) = &attribute.value {
@@ -207,6 +213,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return both raw `UNIX_DIAG_RQLEN` words.
     pub fn pending_connections(&self) -> Option<&[u32]> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::PendingConnections(connections) =
@@ -253,6 +260,7 @@ impl UnixResponse {
         })
     }
 
+    /// Return the socket owner UID reported by `UNIX_DIAG_UID`.
     pub fn uid(&self) -> Option<u32> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::Uid(uid) = &attribute.value {
