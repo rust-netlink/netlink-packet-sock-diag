@@ -12,10 +12,10 @@ use crate::{
     inet::{
         attributes::{InetDiagAttribute, InetDiagAttributeValue, MemInfo},
         ExtensionFlags, InetRequest, InetResponse, InetResponseHeader,
-        IpProtocol, ShutdownFlags, SocketCookie, SocketId, SocketIdV4,
-        SocketIdV6, SocketState, StateFlags, TcpCongestionState, TcpInfo,
-        TcpInfoOptions, Timer, TCP_INFO_BASE_LEN, TCP_INFO_CURRENT_LEN,
-        TCP_INFO_HISTORICAL_LEN,
+        IpProtocol, RawProtocol, ShutdownFlags, SocketCookie, SocketId,
+        SocketIdV4, SocketIdV6, SocketState, StateFlags, TcpCongestionState,
+        TcpInfo, TcpInfoOptions, Timer, TCP_INFO_BASE_LEN,
+        TCP_INFO_CURRENT_LEN, TCP_INFO_HISTORICAL_LEN,
     },
     AddressFamily, NlaFlags,
 };
@@ -25,7 +25,9 @@ lazy_static! {
         protocol: IpProtocol::Udp,
         extensions: ExtensionFlags::empty(),
         states: StateFlags::ESTABLISHED,
+        raw_protocol: RawProtocol::NONE,
         socket_id: SocketId::v4_dump(),
+        attributes: Vec::new(),
     };
 }
 
@@ -290,9 +292,11 @@ fn request_header_and_response_builders_cover_default_construction() {
     let request = InetRequest::new(SocketId::v6_dump())
         .with_protocol(IpProtocol::Udp)
         .with_extensions(ExtensionFlags::INFO | ExtensionFlags::SKMEMINFO)
-        .with_states(StateFlags::LISTEN | StateFlags::ESTABLISHED);
+        .with_states(StateFlags::LISTEN | StateFlags::ESTABLISHED)
+        .with_raw_protocol(RawProtocol::new(1));
     assert_eq!(request.family(), AddressFamily::Inet6);
     assert_eq!(request.protocol, IpProtocol::Udp);
+    assert_eq!(request.raw_protocol, RawProtocol::new(1));
     assert!(request.states.contains(StateFlags::LISTEN));
 
     let header = InetResponseHeader::new(SocketId::v4_dump())
