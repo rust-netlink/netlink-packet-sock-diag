@@ -97,32 +97,6 @@ impl Emitable for LegacyMemInfo {
     }
 }
 
-// FIXME: the last 2 fields are not present on old linux kernels. We
-// should support optional fields in the buffer parser.
-#[derive(
-    Debug,
-    PartialEq,
-    Eq,
-    Clone,
-    FromBytes,
-    IntoBytes,
-    KnownLayout,
-    Immutable,
-    Unaligned,
-)]
-#[repr(C, packed)]
-pub(crate) struct MemInfoBuffer {
-    receive_queue: u32,
-    receive_queue_max: u32,
-    bottom_send_queues: u32,
-    send_queue_max: u32,
-    cache: u32,
-    send_queue: u32,
-    options: u32,
-    backlog_queue_length: u32,
-    drops: u32,
-}
-
 /// Socket memory information. To understand this information, one
 /// must understand how the memory allocated for the send and receive
 /// queues of a socket is managed.
@@ -219,59 +193,115 @@ pub struct MemInfo {
     /// socket, the packets are enqueued in the backlog queue. Upon
     /// releasing the socket, those packets are processed and put in
     /// the regular receive queue.
-    // FIXME: this should be an Option because it's not present on old
-    // linux kernels.
-    pub backlog_queue_length: u32,
-    /// The amount of packets dropped. Depending on the kernel
-    /// version, this field may not be present.
-    // FIXME: this should be an Option because it's not present on old
-    // linux kernels.
-    pub drops: u32,
+    ///
+    /// Older kernels omit this eighth word. A newer payload containing a
+    /// `drops` word must also contain this field.
+    pub backlog_queue_length: Option<u32>,
+    /// The amount of packets dropped. This is the ninth word and is absent
+    /// from older kernels.
+    pub drops: Option<u32>,
 }
 
 impl MemInfo {
+    const WORDS_WITHOUT_BACKLOG: usize = 7;
+    const WORDS_WITH_BACKLOG: usize = 8;
+    const WORDS_WITH_DROPS: usize = 9;
+
     pub fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
-        let (raw, _) =
-            MemInfoBuffer::ref_from_prefix(payload).map_err(|_| {
-                DecodeError::buffer_too_small(
-                    payload.len(),
-                    size_of::<MemInfoBuffer>(),
-                )
-            })?;
+        let expected_lengths = [
+            Self::WORDS_WITHOUT_BACKLOG * size_of::<u32>(),
+            Self::WORDS_WITH_BACKLOG * size_of::<u32>(),
+            Self::WORDS_WITH_DROPS * size_of::<u32>(),
+        ];
+        if !expected_lengths.contains(&payload.len()) {
+            return Err(DecodeError::from(format!(
+                "invalid INET_DIAG_SKMEMINFO length {}: expected {}, {}, \
+                 or {} bytes",
+                payload.len(),
+                expected_lengths[0],
+                expected_lengths[1],
+                expected_lengths[2],
+            )));
+        }
+        let (words, remainder) = payload.as_chunks::<4>();
+        if !remainder.is_empty() {
+            return Err(DecodeError::from(
+                "INET_DIAG_SKMEMINFO is not word-aligned",
+            ));
+        }
+        let word = |index: usize| -> Result<u32, DecodeError> {
+            words
+                .get(index)
+                .copied()
+                .map(u32::from_ne_bytes)
+                .ok_or_else(|| {
+                    DecodeError::buffer_too_small(
+                        payload.len(),
+                        (index + 1) * size_of::<u32>(),
+                    )
+                })
+        };
+
         Ok(Self {
-            receive_queue: raw.receive_queue,
-            receive_queue_max: raw.receive_queue_max,
-            bottom_send_queues: raw.bottom_send_queues,
-            send_queue_max: raw.send_queue_max,
-            cache: raw.cache,
-            send_queue: raw.send_queue,
-            options: raw.options,
-            backlog_queue_length: raw.backlog_queue_length,
-            drops: raw.drops,
+            receive_queue: word(0)?,
+            receive_queue_max: word(1)?,
+            bottom_send_queues: word(2)?,
+            send_queue_max: word(3)?,
+            cache: word(4)?,
+            send_queue: word(5)?,
+            options: word(6)?,
+            backlog_queue_length: if words.len() >= Self::WORDS_WITH_BACKLOG {
+                Some(word(7)?)
+            } else {
+                None
+            },
+            drops: if words.len() >= Self::WORDS_WITH_DROPS {
+                Some(word(8)?)
+            } else {
+                None
+            },
         })
     }
-}
 
-impl From<&MemInfo> for MemInfoBuffer {
-    fn from(value: &MemInfo) -> Self {
-        Self {
-            receive_queue: value.receive_queue,
-            receive_queue_max: value.receive_queue_max,
-            bottom_send_queues: value.bottom_send_queues,
-            send_queue_max: value.send_queue_max,
-            cache: value.cache,
-            send_queue: value.send_queue,
-            options: value.options,
-            backlog_queue_length: value.backlog_queue_length,
-            drops: value.drops,
-        }
+    /// Set the optional eighth `SK_MEMINFO_BACKLOG` word.
+    pub const fn with_backlog_queue_length(
+        mut self,
+        backlog_queue_length: u32,
+    ) -> Self {
+        self.backlog_queue_length = Some(backlog_queue_length);
+        self
+    }
+
+    /// Set the optional ninth `SK_MEMINFO_DROPS` word.
+    ///
+    /// The backlog word must also be present when emitting.
+    pub const fn with_drops(mut self, drops: u32) -> Self {
+        self.drops = Some(drops);
+        self
     }
 }
 
 impl Emitable for MemInfo {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        let raw = MemInfoBuffer::from(self);
-        append_bytes(out, raw.as_bytes());
+        if self.drops.is_some() && self.backlog_queue_length.is_none() {
+            return Err(EncodeError::new(
+                EncodeErrorKind::InvalidValue,
+                "SK_MEMINFO drops cannot be emitted without backlog",
+            ));
+        }
+        append_u32(out, self.receive_queue);
+        append_u32(out, self.receive_queue_max);
+        append_u32(out, self.bottom_send_queues);
+        append_u32(out, self.send_queue_max);
+        append_u32(out, self.cache);
+        append_u32(out, self.send_queue);
+        append_u32(out, self.options);
+        if let Some(backlog) = self.backlog_queue_length {
+            append_u32(out, backlog);
+        }
+        if let Some(drops) = self.drops {
+            append_u32(out, drops);
+        }
         Ok(())
     }
 }
