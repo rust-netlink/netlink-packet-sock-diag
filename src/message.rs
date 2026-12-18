@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::convert::TryFrom;
+
 use netlink_packet_core::{
     DecodeError, DefaultMessage, EmitWriter, Emitable, EncodeError,
     ErrorContext, NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload,
@@ -258,27 +260,91 @@ impl NetlinkDeserializable for SockDiagMessage {
     }
 }
 
+/// A typed `SOCK_DESTROY` request.
+///
+/// Linux currently registers destroy handlers for inet families only.
+/// Known non-inet families and response messages are rejected, while an
+/// unknown address family remains available through [`Self::Other`] for
+/// lossless packet processing.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
-pub struct SockDiagDestroy(SockDiagMessage);
+pub enum SockDiagDestroy {
+    /// Destroy the inet socket identified by this request.
+    Inet(inet::InetRequest),
+    /// An address family this crate does not specifically support.
+    Other(DefaultMessage),
+}
 
 impl SockDiagDestroy {
-    pub fn new(message: SockDiagMessage) -> SockDiagDestroy {
-        SockDiagDestroy(message)
+    /// Construct an inet socket destroy request.
+    pub const fn new(request: inet::InetRequest) -> Self {
+        Self::Inet(request)
     }
 
-    pub fn message(&self) -> &SockDiagMessage {
-        &self.0
+    /// Convert an inet request into a destroy message.
+    pub const fn inet(request: inet::InetRequest) -> Self {
+        Self::new(request)
     }
 
-    pub fn into_inner(self) -> SockDiagMessage {
-        self.0
+    /// Return the inet request when this destroy message targets an inet
+    /// family.
+    pub const fn as_inet(&self) -> Option<&inet::InetRequest> {
+        match self {
+            Self::Inet(request) => Some(request),
+            Self::Other(_) => None,
+        }
+    }
+
+    /// Convert a decoded sock-diag message into a destroy request.
+    ///
+    /// Only request-direction inet messages and opaque `SOCK_DESTROY`
+    /// messages are accepted.
+    pub fn try_from_message(
+        message: SockDiagMessage,
+    ) -> Result<Self, DecodeError> {
+        match message {
+            SockDiagMessage::InetRequest(request) => Ok(Self::Inet(request)),
+            SockDiagMessage::Other(message)
+                if message.message_type() == SOCK_DESTROY =>
+            {
+                Ok(Self::Other(message))
+            }
+            SockDiagMessage::Other(message) => Err(format!(
+                "message type {} is not SOCK_DESTROY ({SOCK_DESTROY})",
+                message.message_type()
+            )
+            .into()),
+            SockDiagMessage::InetResponse(_) => {
+                Err(DecodeError::from("SOCK_DESTROY cannot contain a response"))
+            }
+            SockDiagMessage::UnixRequest(_)
+            | SockDiagMessage::UnixResponse(_) => Err(DecodeError::from(
+                "SOCK_DESTROY handlers are not implemented for AF_UNIX",
+            )),
+        }
+    }
+}
+
+impl TryFrom<SockDiagMessage> for SockDiagDestroy {
+    type Error = DecodeError;
+
+    fn try_from(message: SockDiagMessage) -> Result<Self, Self::Error> {
+        Self::try_from_message(message)
+    }
+}
+
+impl From<inet::InetRequest> for SockDiagDestroy {
+    fn from(request: inet::InetRequest) -> Self {
+        Self::new(request)
     }
 }
 
 impl Emitable for SockDiagDestroy {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
-        self.0.emit_nested(out)
+        match self {
+            Self::Inet(request) => request.emit_nested(out),
+            Self::Other(message) => message.emit_nested(out),
+        }
     }
 }
 
@@ -290,25 +356,44 @@ impl NetlinkMessagePayload for SockDiagDestroy {
 
 impl NetlinkDeserializable for SockDiagDestroy {
     fn deserialize(
-        _header: &NetlinkHeader,
+        header: &NetlinkHeader,
         payload: &[u8],
     ) -> Result<Self, DecodeError> {
-        Ok(SockDiagDestroy::new(SockDiagMessage::parse_request(
-            payload,
-        )?))
+        if header.message_type != SOCK_DESTROY {
+            return Err(format!(
+                "invalid SOCK_DESTROY message type {}",
+                header.message_type
+            )
+            .into());
+        }
+        if header.flags & NLM_F_REQUEST == 0 {
+            return Err(DecodeError::from(
+                "SOCK_DESTROY payload must have NLM_F_REQUEST set",
+            ));
+        }
+
+        match SockDiagMessage::parse_request(payload)? {
+            SockDiagMessage::Other(message) => Ok(Self::Other(
+                DefaultMessage::new(SOCK_DESTROY, message.payload().to_vec()),
+            )),
+            message => Self::try_from_message(message),
+        }
     }
 }
 
 #[cfg(all(test, not(target_endian = "big")))]
 mod tests {
     use netlink_packet_core::{
-        Emitable, NetlinkDeserializable, NetlinkHeader, NLM_F_DUMP,
-        NLM_F_REQUEST,
+        DefaultMessage, Emitable, NetlinkDeserializable, NetlinkHeader,
+        NLM_F_DUMP, NLM_F_REQUEST,
     };
 
     use super::SockDiagMessage;
     use crate::{
-        constants::*, inet::InetRequest, unix::UnixRequest, SockDiagDestroy,
+        constants::*,
+        inet::{InetRequest, InetResponse},
+        unix::UnixRequest,
+        SockDiagDestroy,
     };
 
     fn emit<T: Emitable>(value: &T) -> Vec<u8> {
@@ -378,7 +463,46 @@ mod tests {
         let header = netlink_header(SOCK_DESTROY, NLM_F_REQUEST);
 
         let parsed = SockDiagDestroy::deserialize(&header, &payload).unwrap();
-        assert!(matches!(parsed.message(), SockDiagMessage::InetRequest(_)));
+        let request = parsed.as_inet().unwrap();
+        assert_eq!(request.socket_id.source_port(), 43231);
+        assert_eq!(request.socket_id.destination_port(), 43230);
+        assert_eq!(
+            request.socket_id.cookie().into_bytes(),
+            [0x13, 0xd0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(emit(&parsed), payload);
+    }
+
+    #[test]
+    fn destroy_rejects_responses_unix_and_arbitrary_message_types() {
+        for message in [
+            SockDiagMessage::InetResponse(Box::new(InetResponse::default())),
+            SockDiagMessage::UnixRequest(UnixRequest::default()),
+            SockDiagMessage::Other(DefaultMessage::new(0xffff, Vec::new())),
+        ] {
+            assert!(SockDiagDestroy::try_from_message(message).is_err());
+        }
+    }
+
+    #[test]
+    fn destroy_rejects_headers_that_are_not_requests() {
+        let payload = [AF_INET, IPPROTO_TCP];
+        let wrong_type = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST);
+        assert!(SockDiagDestroy::deserialize(&wrong_type, &payload).is_err());
+
+        let response_flags = netlink_header(SOCK_DESTROY, 0);
+        assert!(
+            SockDiagDestroy::deserialize(&response_flags, &payload).is_err()
+        );
+    }
+
+    #[test]
+    fn destroy_preserves_unknown_address_family_opaque() {
+        let payload = vec![AF_PACKET, 0x00, 0xde, 0xad, 0xbe, 0xef];
+        let header = netlink_header(SOCK_DESTROY, NLM_F_REQUEST);
+
+        let parsed = SockDiagDestroy::deserialize(&header, &payload).unwrap();
+        assert!(matches!(parsed, SockDiagDestroy::Other(_)));
         assert_eq!(emit(&parsed), payload);
     }
 
