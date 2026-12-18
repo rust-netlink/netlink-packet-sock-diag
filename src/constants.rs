@@ -129,6 +129,24 @@ pub const INET_DIAG_MARK: u16 = 15;
 pub const INET_DIAG_BBRINFO: u16 = 16;
 pub const INET_DIAG_CLASS_ID: u16 = 17;
 pub const INET_DIAG_MD5SIG: u16 = 18;
+pub const INET_DIAG_ULP_INFO: u16 = 19;
+pub const INET_DIAG_SK_BPF_STORAGES: u16 = 20;
+pub const INET_DIAG_CGROUP_ID: u16 = 21;
+pub const INET_DIAG_SOCKOPT: u16 = 22;
+
+// Nested attributes inside INET_DIAG_ULP_INFO
+pub const INET_ULP_INFO_UNSPEC: u16 = 0;
+pub const INET_ULP_INFO_NAME: u16 = 1;
+pub const INET_ULP_INFO_TLS: u16 = 2;
+pub const INET_ULP_INFO_MPTCP: u16 = 3;
+
+// Response nesting for INET_DIAG_SK_BPF_STORAGES
+pub const SK_DIAG_BPF_STORAGE_REP_NONE: u16 = 0;
+pub const SK_DIAG_BPF_STORAGE: u16 = 1;
+pub const SK_DIAG_BPF_STORAGE_NONE: u16 = 0;
+pub const SK_DIAG_BPF_STORAGE_PAD: u16 = 1;
+pub const SK_DIAG_BPF_STORAGE_MAP_ID: u16 = 2;
+pub const SK_DIAG_BPF_STORAGE_MAP_VALUE: u16 = 3;
 
 // Request attributes for inet_diag_req_v2
 pub const INET_DIAG_REQ_NONE: u16 = 0;

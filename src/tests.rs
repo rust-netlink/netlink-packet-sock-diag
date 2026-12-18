@@ -11,9 +11,10 @@ use crate::{
     constants::*,
     inet::{
         attributes::InetDiagAttributeValue as InetAttributeValue,
-        InetDiagRequestAttributeValue as InetRequestValue, InetResponse,
-        InetResponseHeader, IpProtocol, RawProtocol, SocketCookie, SocketId,
-        SocketIdV6, SocketState, Timer,
+        InetDiagRequestAttributeValue as InetRequestValue,
+        InetDiagSocketOptionFlags, InetResponse, InetResponseHeader,
+        IpProtocol, RawProtocol, SocketCookie, SocketId, SocketIdV6,
+        SocketState, Timer,
     },
     unix::{
         attributes::{
@@ -197,9 +198,9 @@ fn inet6_response_from_nlmon_capture_round_trips() {
     let SockDiagMessage::InetResponse(response) = message else {
         panic!("expected an INET response");
     };
-    let InetResponse { header, attributes } = *response;
+    let response = *response;
     assert_eq!(
-        header,
+        response.header,
         InetResponseHeader {
             state: SocketState::Listen,
             timer: None,
@@ -217,23 +218,31 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             inode: 0x0003_1942,
         }
     );
-    assert!(attributes.iter().any(|attribute| {
+    assert!(response.attributes.iter().any(|attribute| {
         attribute.value == InetAttributeValue::Shutdown(ShutdownFlags::empty())
     }));
     assert!(
-        attributes
+        response
+            .attributes
             .iter()
             .any(|attribute| attribute.value
                 == InetAttributeValue::SkV6Only(true))
     );
+    assert_eq!(response.cgroup_id(), Some(0xe098));
+    let options = response.socket_options().unwrap();
     assert_eq!(
-        attributes
+        options.flags,
+        InetDiagSocketOptionFlags::IS_ICSK | InetDiagSocketOptionFlags::MC_LOOP
+    );
+    assert_eq!(
+        response
+            .attributes
             .iter()
             .filter(|attribute| {
                 matches!(attribute.value, InetAttributeValue::Other(_))
             })
             .count(),
-        2
+        0
     );
 }
 

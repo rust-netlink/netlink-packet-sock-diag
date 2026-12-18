@@ -19,7 +19,15 @@ pub use self::tcp_info::{
     TCP_INFO_HISTORICAL_LEN,
 };
 pub use self::{
-    attributes::{InetDiagAttribute, InetDiagAttributeValue},
+    attributes::{
+        InetDiagAttribute, InetDiagAttributeValue, InetDiagSkBpfStorage,
+        InetDiagSkBpfStorageAttribute, InetDiagSkBpfStorageAttributeValue,
+        InetDiagSkBpfStorageEntry, InetDiagSkBpfStorageEntryValue,
+        InetDiagSkBpfStorages, InetDiagSocketExtendedOptionFlags,
+        InetDiagSocketOptionFlags, InetDiagSocketOptions,
+        InetSkBpfStorageValue, InetUlpInfo, InetUlpInfoAttribute,
+        InetUlpInfoAttributeValue, InetUlpMptcpInfo, InetUlpTlsInfo,
+    },
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
     response::{InetResponse, InetResponseHeader, Timer},
     socket_id::{SocketCookie, SocketId, SocketIdV4, SocketIdV6, NO_COOKIE},
