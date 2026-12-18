@@ -69,6 +69,10 @@ pub enum AddressFamily {
     Wanpipe,
     /// `AF_LLC`
     Llc,
+    /// `AF_IB`
+    Ib,
+    /// `AF_MPLS`
+    Mpls,
     /// `AF_CAN`
     Can,
     /// `AF_TIPC`
@@ -89,6 +93,20 @@ pub enum AddressFamily {
     Caif,
     /// `AF_ALG`
     Alg,
+    /// `AF_NFC`
+    Nfc,
+    /// `AF_VSOCK`
+    Vsock,
+    /// `AF_KCM`
+    Kcm,
+    /// `AF_QIPCRTR`
+    Qipcrtr,
+    /// `AF_SMC`
+    Smc,
+    /// `AF_XDP`
+    Xdp,
+    /// `AF_MCTP`
+    Mctp,
     /// An address family not known to this crate.
     Other(u8),
 }
@@ -135,6 +153,8 @@ impl From<u8> for AddressFamily {
             AF_PPPOX => Self::Pppox,
             AF_WANPIPE => Self::Wanpipe,
             AF_LLC => Self::Llc,
+            AF_IB => Self::Ib,
+            AF_MPLS => Self::Mpls,
             AF_CAN => Self::Can,
             AF_TIPC => Self::Tipc,
             AF_BLUETOOTH => Self::Bluetooth,
@@ -145,6 +165,13 @@ impl From<u8> for AddressFamily {
             AF_IEEE802154 => Self::Ieee802154,
             AF_CAIF => Self::Caif,
             AF_ALG => Self::Alg,
+            AF_NFC => Self::Nfc,
+            AF_VSOCK => Self::Vsock,
+            AF_KCM => Self::Kcm,
+            AF_QIPCRTR => Self::Qipcrtr,
+            AF_SMC => Self::Smc,
+            AF_XDP => Self::Xdp,
+            AF_MCTP => Self::Mctp,
             value => Self::Other(value),
         }
     }
@@ -180,6 +207,8 @@ impl From<AddressFamily> for u8 {
             AddressFamily::Pppox => AF_PPPOX,
             AddressFamily::Wanpipe => AF_WANPIPE,
             AddressFamily::Llc => AF_LLC,
+            AddressFamily::Ib => AF_IB,
+            AddressFamily::Mpls => AF_MPLS,
             AddressFamily::Can => AF_CAN,
             AddressFamily::Tipc => AF_TIPC,
             AddressFamily::Bluetooth => AF_BLUETOOTH,
@@ -190,6 +219,13 @@ impl From<AddressFamily> for u8 {
             AddressFamily::Ieee802154 => AF_IEEE802154,
             AddressFamily::Caif => AF_CAIF,
             AddressFamily::Alg => AF_ALG,
+            AddressFamily::Nfc => AF_NFC,
+            AddressFamily::Vsock => AF_VSOCK,
+            AddressFamily::Kcm => AF_KCM,
+            AddressFamily::Qipcrtr => AF_QIPCRTR,
+            AddressFamily::Smc => AF_SMC,
+            AddressFamily::Xdp => AF_XDP,
+            AddressFamily::Mctp => AF_MCTP,
             AddressFamily::Other(value) => value,
         }
     }
@@ -225,6 +261,8 @@ impl fmt::Display for AddressFamily {
             Self::Pppox => f.write_str("pppox"),
             Self::Wanpipe => f.write_str("wanpipe"),
             Self::Llc => f.write_str("llc"),
+            Self::Ib => f.write_str("ib"),
+            Self::Mpls => f.write_str("mpls"),
             Self::Can => f.write_str("can"),
             Self::Tipc => f.write_str("tipc"),
             Self::Bluetooth => f.write_str("bluetooth"),
@@ -235,6 +273,13 @@ impl fmt::Display for AddressFamily {
             Self::Ieee802154 => f.write_str("ieee802154"),
             Self::Caif => f.write_str("caif"),
             Self::Alg => f.write_str("alg"),
+            Self::Nfc => f.write_str("nfc"),
+            Self::Vsock => f.write_str("vsock"),
+            Self::Kcm => f.write_str("kcm"),
+            Self::Qipcrtr => f.write_str("qipcrtr"),
+            Self::Smc => f.write_str("smc"),
+            Self::Xdp => f.write_str("xdp"),
+            Self::Mctp => f.write_str("mctp"),
             Self::Other(value) => write!(f, "{value}"),
         }
     }
@@ -462,6 +507,25 @@ mod tests {
         assert_eq!(AddressFamily::from(AF_NETLINK), AddressFamily::Route);
         assert_eq!(AddressFamily::Other(0xfe), AddressFamily::from(0xfe));
         assert_eq!(AddressFamily::from(0xfe).to_string(), "254");
+    }
+
+    #[test]
+    fn all_linux_address_families_have_named_variants() {
+        for (raw, family, name) in [
+            (AF_IB, AddressFamily::Ib, "ib"),
+            (AF_MPLS, AddressFamily::Mpls, "mpls"),
+            (AF_NFC, AddressFamily::Nfc, "nfc"),
+            (AF_VSOCK, AddressFamily::Vsock, "vsock"),
+            (AF_KCM, AddressFamily::Kcm, "kcm"),
+            (AF_QIPCRTR, AddressFamily::Qipcrtr, "qipcrtr"),
+            (AF_SMC, AddressFamily::Smc, "smc"),
+            (AF_XDP, AddressFamily::Xdp, "xdp"),
+            (AF_MCTP, AddressFamily::Mctp, "mctp"),
+        ] {
+            assert_eq!(AddressFamily::from(raw), family);
+            assert_eq!(u8::from(family), raw);
+            assert_eq!(family.to_string(), name);
+        }
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub const AF_IRDA: u8 = libc::AF_IRDA as u8;
 pub const AF_PPPOX: u8 = libc::AF_PPPOX as u8;
 pub const AF_WANPIPE: u8 = libc::AF_WANPIPE as u8;
 pub const AF_LLC: u8 = libc::AF_LLC as u8;
+pub const AF_IB: u8 = 27;
+pub const AF_MPLS: u8 = 28;
 pub const AF_CAN: u8 = libc::AF_CAN as u8;
 pub const AF_TIPC: u8 = libc::AF_TIPC as u8;
 pub const AF_BLUETOOTH: u8 = libc::AF_BLUETOOTH as u8;
@@ -48,6 +50,13 @@ pub const AF_PHONET: u8 = libc::AF_PHONET as u8;
 pub const AF_IEEE802154: u8 = libc::AF_IEEE802154 as u8;
 pub const AF_CAIF: u8 = libc::AF_CAIF as u8;
 pub const AF_ALG: u8 = libc::AF_ALG as u8;
+pub const AF_NFC: u8 = 39;
+pub const AF_VSOCK: u8 = 40;
+pub const AF_KCM: u8 = 41;
+pub const AF_QIPCRTR: u8 = 42;
+pub const AF_SMC: u8 = 43;
+pub const AF_XDP: u8 = 44;
+pub const AF_MCTP: u8 = 45;
 
 /// Dummy protocol for TCP
 pub const IPPROTO_IP: u8 = 0;
