@@ -2,7 +2,7 @@
 
 use std::mem::size_of;
 
-use netlink_packet_core::{DecodeError, Emitable, Parseable};
+use netlink_packet_core::{DecodeError, EmitWriter, Emitable, Parseable};
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::constants::*;
@@ -129,7 +129,7 @@ impl From<&UnixRequest> for UnixRequestBuffer {
 }
 
 impl Emitable for UnixRequest {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = UnixRequestBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())

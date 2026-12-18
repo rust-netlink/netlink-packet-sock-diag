@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 
 use netlink_packet_core::{
-    DecodeError, Emitable, EncodeError, ErrorContext, NetlinkDeserializable,
-    NetlinkHeader, NetlinkMessagePayload, NetlinkPayload, Parseable,
+    DecodeError, EmitWriter, Emitable, EncodeError, ErrorContext,
+    NetlinkDeserializable, NetlinkHeader, NetlinkMessagePayload, Parseable,
     ParseableParametrized,
 };
 
@@ -86,14 +86,14 @@ impl ParseableParametrized<[u8], u16> for SockDiagMessage {
 }
 
 impl Emitable for SockDiagMessage {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         use SockDiagMessage::*;
 
         match self {
-            InetRequest(ref msg) => msg.emit(out)?,
-            InetResponse(ref msg) => msg.emit(out)?,
-            UnixRequest(ref msg) => msg.emit(out)?,
-            UnixResponse(ref msg) => msg.emit(out)?,
+            InetRequest(ref msg) => msg.emit_nested(out)?,
+            InetResponse(ref msg) => msg.emit_nested(out)?,
+            UnixRequest(ref msg) => msg.emit_nested(out)?,
+            UnixResponse(ref msg) => msg.emit_nested(out)?,
         }
         Ok(())
     }
@@ -114,12 +114,6 @@ impl NetlinkDeserializable for SockDiagMessage {
     }
 }
 
-impl From<SockDiagMessage> for NetlinkPayload<SockDiagMessage> {
-    fn from(message: SockDiagMessage) -> Self {
-        NetlinkPayload::InnerMessage(message)
-    }
-}
-
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct SockDiagDestroy(SockDiagMessage);
 
@@ -130,8 +124,8 @@ impl SockDiagDestroy {
 }
 
 impl Emitable for SockDiagDestroy {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.0.emit(out)
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.0.emit_nested(out)
     }
 }
 
@@ -149,11 +143,5 @@ impl NetlinkDeserializable for SockDiagDestroy {
         Ok(SockDiagDestroy::new(SockDiagMessage::deserialize(
             header, payload,
         )?))
-    }
-}
-
-impl From<SockDiagDestroy> for NetlinkPayload<SockDiagDestroy> {
-    fn from(message: SockDiagDestroy) -> Self {
-        NetlinkPayload::InnerMessage(message)
     }
 }

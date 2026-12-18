@@ -3,7 +3,7 @@
 use std::{mem::size_of, time::Duration};
 
 use netlink_packet_core::{
-    DecodeError, Emitable, ErrorContext, NlasIterator, Parseable,
+    DecodeError, EmitWriter, Emitable, ErrorContext, NlasIterator, Parseable,
     ParseableParametrized,
 };
 use smallvec::SmallVec;
@@ -165,7 +165,7 @@ impl From<&InetResponseHeader> for InetResponseBuffer {
 }
 
 impl Emitable for InetResponseHeader {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         let raw = InetResponseBuffer::from(self);
         append_bytes(out, raw.as_bytes());
         Ok(())
@@ -203,9 +203,9 @@ impl Parseable<[u8]> for InetResponse {
 }
 
 impl Emitable for InetResponse {
-    fn emit_value(&self, out: &mut Vec<u8>) -> Result<(), EncodeError> {
-        self.header.emit(out)?;
-        self.nlas.as_slice().emit(out)?;
+    fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
+        self.header.emit_nested(out)?;
+        self.nlas.as_slice().emit_nested(out)?;
         Ok(())
     }
 }
