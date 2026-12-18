@@ -54,6 +54,25 @@ impl SockDiagMessage {
         )
     }
 
+    /// Parse a sock-diag message while taking netlink header flags into
+    /// account.
+    ///
+    /// `SOCK_DIAG_BY_FAMILY` uses the same message type for requests and
+    /// responses. [`ParseableParametrized`] cannot see the header flags, so
+    /// callers parsing complete netlink payloads should use this method.
+    pub fn parse_with_flags(
+        payload: &[u8],
+        message_type: u16,
+        flags: u16,
+    ) -> Result<Self, DecodeError> {
+        let direction = if flags & NLM_F_REQUEST != 0 {
+            Direction::Request
+        } else {
+            Direction::Response
+        };
+        Self::parse_with_direction(payload, message_type, direction)
+    }
+
     pub fn message_type(&self) -> u16 {
         match self {
             SockDiagMessage::Other(message) => message.message_type(),
@@ -163,15 +182,10 @@ impl NetlinkDeserializable for SockDiagMessage {
         header: &NetlinkHeader,
         payload: &[u8],
     ) -> Result<Self, DecodeError> {
-        let direction = if header.flags & NLM_F_REQUEST != 0 {
-            Direction::Request
-        } else {
-            Direction::Response
-        };
-        SockDiagMessage::parse_with_direction(
+        SockDiagMessage::parse_with_flags(
             payload,
             header.message_type,
-            direction,
+            header.flags,
         )
     }
 }

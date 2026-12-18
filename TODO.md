@@ -28,10 +28,10 @@
   constructor. It still accepts response messages and arbitrary message
   types, even though current kernels implement `SOCK_DESTROY` only for
   inet handlers.
-- Replace or supplement `ParseableParametrized<[u8], u16>` with a
-  direction-aware parse context. Message type alone cannot distinguish
-  `SOCK_DIAG_BY_FAMILY` requests from responses; `NetlinkDeserializable`
-  uses `NLM_F_REQUEST`, while direct calls to `parse_with_param` default to
+- Replace `ParseableParametrized<[u8], u16>` with a direction-aware parse
+  context. Message type alone cannot distinguish `SOCK_DIAG_BY_FAMILY`
+  requests from responses; `parse_with_flags` covers header-aware callers,
+  while direct trait calls to `parse_with_param` still default to
   responses.
 - Reconsider `SocketId::new_v4` and `new_v6`: they initialize cookies to
   zero, which is suitable for dumps, while exact queries need the captured
