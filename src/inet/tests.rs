@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: MIT
 
-use std::{
-    net::{IpAddr, Ipv4Addr},
-    time::Duration,
-};
+use std::{net::Ipv4Addr, time::Duration};
 
 use lazy_static::lazy_static;
 use netlink_packet_core::{Emitable, Parseable};
@@ -13,17 +10,18 @@ use crate::{
     constants::*,
     inet::{
         nlas::Nla, ExtensionFlags, InetRequest, InetResponse,
-        InetResponseHeader, SocketId, StateFlags, Timer,
+        InetResponseHeader, SocketCookie, SocketId, SocketIdV4, SocketIdV6,
+        StateFlags, Timer,
     },
+    AddressFamily,
 };
 
 lazy_static! {
     static ref REQ_UDP: InetRequest = InetRequest {
-        family: AF_INET,
         protocol: IPPROTO_UDP,
         extensions: ExtensionFlags::empty(),
         states: StateFlags::ESTABLISHED,
-        socket_id: SocketId::new_v4(),
+        socket_id: SocketId::v4_dump(),
     };
 }
 
@@ -52,6 +50,7 @@ static REQ_UDP_BUF: [u8; 56] = [
 fn parse_udp_req() {
     let parsed = InetRequest::parse(&REQ_UDP_BUF[..]).unwrap();
     assert_eq!(parsed, *REQ_UDP);
+    assert_eq!(parsed.family(), AddressFamily::Inet);
 }
 
 #[test]
@@ -77,7 +76,6 @@ fn parse_udp_req_preserves_unknown_state_bits() {
 lazy_static! {
     static ref RESP_TCP: InetResponse = InetResponse {
         header: InetResponseHeader {
-            family: AF_INET,
             state: TCP_ESTABLISHED,
             timer: Some(Timer::KeepAlive {
                 expires: Duration::from_millis(0x0000_6080),
@@ -87,16 +85,16 @@ lazy_static! {
             send_queue: 0,
             uid: 1000,
             inode: 0x0029_daa8,
-            socket_id: SocketId {
+            socket_id: SocketId::V4(SocketIdV4 {
                 source_port: 60180,
                 destination_port: 443,
-                source_address: IpAddr::V4(Ipv4Addr::new(192, 168, 178, 60)),
-                destination_address: IpAddr::V4(Ipv4Addr::new(
-                    172, 217, 23, 131
-                )),
+                source_address: Ipv4Addr::new(192, 168, 178, 60),
+                destination_address: Ipv4Addr::new(172, 217, 23, 131),
                 interface_id: 0,
-                cookie: [0x52, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
-            },
+                cookie: SocketCookie::new([
+                    0x52, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                ]),
+            }),
         },
         nlas: smallvec![Nla::Shutdown(0)],
     };
@@ -138,6 +136,7 @@ static RESP_TCP_BUF: [u8; 80] = [
 fn parse_tcp_resp() {
     let parsed = InetResponse::parse(&RESP_TCP_BUF[..]).unwrap();
     assert_eq!(parsed, *RESP_TCP);
+    assert_eq!(parsed.header.family(), AddressFamily::Inet);
 }
 
 #[test]
@@ -198,4 +197,28 @@ fn emit_rejects_timer_duration_overflow() {
 
     let mut buf = Vec::new();
     assert!(response.emit(&mut buf).is_err());
+}
+
+#[test]
+fn socket_id_constructors_make_cookie_roles_explicit() {
+    assert_eq!(SocketId::v4_dump().cookie(), SocketCookie::ZERO);
+    assert_eq!(SocketId::v6_dump().cookie(), SocketCookie::ZERO);
+    assert!(SocketId::v4_exact(SocketIdV4::no_cookie())
+        .cookie()
+        .is_no_cookie());
+    assert!(SocketId::v6_exact(SocketIdV6::no_cookie())
+        .cookie()
+        .is_no_cookie());
+
+    let captured_cookie = SocketCookie::new([1, 2, 3, 4, 5, 6, 7, 8]);
+    let exact = SocketId::v6_exact(SocketIdV6::exact(
+        1234,
+        4321,
+        "2001:db8::1".parse().unwrap(),
+        "2001:db8::2".parse().unwrap(),
+        7,
+        captured_cookie,
+    ));
+    assert_eq!(exact.family(), AddressFamily::Inet6);
+    assert_eq!(exact.cookie(), captured_cookie);
 }

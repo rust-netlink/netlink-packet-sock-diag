@@ -9,8 +9,9 @@ pub mod nlas;
 pub use self::{
     request::{ExtensionFlags, InetRequest, StateFlags},
     response::{InetResponse, InetResponseHeader, Timer},
-    socket_id::SocketId,
+    socket_id::{SocketCookie, SocketId, SocketIdV4, SocketIdV6, NO_COOKIE},
 };
+pub use crate::types::AddressFamily;
 
 #[cfg(all(test, not(target_endian = "big")))]
 mod tests;

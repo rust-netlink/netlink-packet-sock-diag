@@ -22,11 +22,10 @@ fn main() {
     let packet = NetlinkMessage::new(
         nl_hdr,
         SockDiagMessage::InetRequest(InetRequest {
-            family: AF_INET,
             protocol: IPPROTO_TCP,
             extensions: ExtensionFlags::empty(),
             states: StateFlags::all(),
-            socket_id: SocketId::new_v4(),
+            socket_id: SocketId::v4_dump(),
         })
         .into(),
     );

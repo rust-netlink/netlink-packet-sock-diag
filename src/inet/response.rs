@@ -9,7 +9,11 @@ use netlink_packet_core::{
 use smallvec::SmallVec;
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
-use crate::inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId};
+use crate::{
+    constants::*,
+    inet::{nlas::Nla, socket_id::SocketIdBuffer, SocketId},
+    types::AddressFamily,
+};
 
 use netlink_packet_core::{append_bytes, EncodeError};
 
@@ -65,10 +69,6 @@ pub(crate) struct InetResponseBuffer {
 /// The response to a query for IPv4 or IPv6 sockets
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct InetResponseHeader {
-    /// This should be set to either `AF_INET` or `AF_INET6` for IPv4
-    /// or IPv6 sockets respectively.
-    pub family: u8,
-
     /// The socket state.
     pub state: u8,
 
@@ -94,6 +94,14 @@ pub struct InetResponseHeader {
     pub inode: u32,
 }
 
+impl InetResponseHeader {
+    /// Return the address family encoded by
+    /// [`InetResponseHeader::socket_id`].
+    pub const fn family(&self) -> AddressFamily {
+        self.socket_id.family()
+    }
+}
+
 impl Parseable<[u8]> for InetResponseHeader {
     fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
         let (raw, _) =
@@ -103,6 +111,15 @@ impl Parseable<[u8]> for InetResponseHeader {
                     INET_RESPONSE_HEADER_LEN,
                 )
             })?;
+
+        let family = AddressFamily::from(raw.family);
+        if family != AddressFamily::Inet && family != AddressFamily::Inet6 {
+            return Err(format!(
+                "unsupported inet address family {family}: expected AF_INET \
+                 ({AF_INET}) or AF_INET6 ({AF_INET6})"
+            )
+            .into());
+        }
 
         let err = "invalid socket_id value";
         let socket_id =
@@ -137,7 +154,6 @@ impl Parseable<[u8]> for InetResponseHeader {
         };
 
         Ok(Self {
-            family: raw.family,
             state: raw.state,
             timer,
             socket_id,
@@ -195,7 +211,7 @@ impl TryFrom<&InetResponseHeader> for InetResponseBuffer {
             SocketIdBuffer::from(&header.socket_id).as_bytes(),
         );
         Ok(Self {
-            family: header.family,
+            family: header.family().into(),
             state: header.state,
             timer,
             retransmits,
