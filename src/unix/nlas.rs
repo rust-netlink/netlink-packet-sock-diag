@@ -104,6 +104,8 @@ pub enum Nla {
     MemInfo(MemInfo),
     /// Shutown state: one of [`SHUT_RD`], [`SHUT_WR`] or [`SHUT_RDWR`]
     Shutdown(u8),
+    /// Socket owner UID.
+    Uid(u32),
     /// Unknown attribute
     Other(DefaultNla),
 }
@@ -343,6 +345,7 @@ impl netlink_packet_core::Nla for Nla {
             }
             MemInfo(ref value) => value.emit_nested(out)?,
             Shutdown(value) => out.push(value),
+            Uid(value) => append_u32(out, value),
             Other(ref attr) => return attr.emit_value(out),
         }
         Ok(())
@@ -358,6 +361,7 @@ impl netlink_packet_core::Nla for Nla {
             ReceiveQueueLength(_, _) => UNIX_DIAG_RQLEN,
             MemInfo(_) => UNIX_DIAG_MEMINFO,
             Shutdown(_) => UNIX_DIAG_SHUTDOWN,
+            Uid(_) => UNIX_DIAG_UID,
             Other(ref attr) => attr.kind(),
         }
     }
@@ -402,6 +406,9 @@ impl<'a> Parseable<NlaBuffer<'a>> for Nla {
             UNIX_DIAG_SHUTDOWN => Self::Shutdown(
                 parse_u8(payload)
                     .context("invalid UNIX_DIAG_SHUTDOWN value")?,
+            ),
+            UNIX_DIAG_UID => Self::Uid(
+                parse_u32(payload).context("invalid UNIX_DIAG_UID value")?,
             ),
             kind => Self::Other(
                 DefaultNla::parse(buf)

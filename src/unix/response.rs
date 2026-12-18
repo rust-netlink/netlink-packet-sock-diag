@@ -160,6 +160,16 @@ impl UnixResponse {
         })
     }
 
+    pub fn uid(&self) -> Option<u32> {
+        self.nlas.iter().find_map(|nla| {
+            if let Nla::Uid(uid) = nla {
+                Some(*uid)
+            } else {
+                None
+            }
+        })
+    }
+
     fn receive_queue_length(&self) -> Option<(u32, u32)> {
         self.nlas.iter().find_map(|nla| {
             if let Nla::ReceiveQueueLength(x, y) = nla {

@@ -202,6 +202,9 @@ pub const UDIAG_SHOW_RQLEN: u32 = 1 << UNIX_DIAG_RQLEN;
 /// `UNIX_DIAG_MEMINFO` which shows memory information about the
 /// socket
 pub const UDIAG_SHOW_MEMINFO: u32 = 1 << UNIX_DIAG_MEMINFO;
+/// The attribute reported in answer to this request is
+/// `UNIX_DIAG_UID`, which carries the socket owner UID.
+pub const UDIAG_SHOW_UID: u32 = 1 << (UNIX_DIAG_UID - 1);
 
 pub const UNIX_DIAG_NAME: u16 = 0;
 pub const UNIX_DIAG_VFS: u16 = 1;
@@ -210,6 +213,7 @@ pub const UNIX_DIAG_ICONS: u16 = 3;
 pub const UNIX_DIAG_RQLEN: u16 = 4;
 pub const UNIX_DIAG_MEMINFO: u16 = 5;
 pub const UNIX_DIAG_SHUTDOWN: u16 = 6;
+pub const UNIX_DIAG_UID: u16 = 7;
 
 /// Provides sequenced, reliable, two-way, connection-based byte
 /// streams. An out-of-band data transmission mechanism may be
