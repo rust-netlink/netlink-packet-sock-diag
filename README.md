@@ -192,8 +192,9 @@ let destroy = SockDiagDestroy::new(request);
 
 Deserialization requires message type `SOCK_DESTROY` and
 `NLM_F_REQUEST`. Response messages, Unix requests, and unrelated message
-types are rejected. Unrecognized address families remain available in
-`SockDiagDestroy::Other` so they can be inspected without losing bytes.
+types are rejected. Unrecognized address families remain available as the
+exact payload bytes in `SockDiagDestroy::Other` without losing data or
+allowing a wrapper to claim a message type different from `SOCK_DESTROY`.
 
 ## Capturing `nlmon` fixtures
 
