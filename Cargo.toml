@@ -18,4 +18,4 @@ zerocopy = { version = "0.8", features = ["derive"] }
 
 [dev-dependencies]
 lazy_static = "1.4.0"
-netlink-sys = { version = "1.0.0-rc2" }
+netlink-sys = { version = "1.0.0-rc3" }
