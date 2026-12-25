@@ -3,8 +3,8 @@
 ## Wire coverage
 
 - Decide whether dedicated modules are needed for other sock-diag families
-  (`AF_PACKET`, `AF_XDP`, `AF_VSOCK`, `AF_NETLINK`, and `AF_TIPC`). They
-  currently round-trip through `SockDiagMessage::Other`.
+  (`AF_PACKET`, `AF_XDP`, `AF_VSOCK`, and `AF_TIPC`). They currently
+  round-trip through `SockDiagMessage::Other`.
 
 ## Release work
 

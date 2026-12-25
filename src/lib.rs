@@ -7,9 +7,9 @@
 //! Packet types for the Linux `sock_diag` netlink protocol.
 //!
 //! This crate parses and emits `SOCK_DIAG_BY_FAMILY` requests and responses
-//! for INET and Unix-domain sockets, plus typed inet `SOCK_DESTROY`
-//! requests. Other sock-diag address families are preserved opaquely in
-//! [`SockDiagMessage::Other`] so callers can inspect their raw
+//! for INET, Unix-domain, and netlink sockets, plus typed inet
+//! `SOCK_DESTROY` requests. Other sock-diag address families are preserved
+//! opaquely in [`SockDiagMessage::Other`] so callers can inspect their raw
 //! [`netlink_packet_core::DefaultMessage`] bytes without losing data.
 //!
 //! Every known wire field is represented by a typed Rust value that
@@ -23,6 +23,8 @@
 pub mod inet;
 /// Combined sock-diag message parsing and socket destruction.
 pub mod message;
+/// Netlink socket diagnostic messages.
+pub mod netlink;
 /// Shared lossless wire types and flag bitmasks.
 pub mod types;
 /// Unix-domain socket diagnostic messages.

@@ -37,6 +37,12 @@ use netlink_packet_sock_diag::{
         TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
         TcpInfoOptions, TcpWindowScale, Timer,
     },
+    netlink::{
+        Groups as NetlinkGroups, MemInfo as NetlinkMemInfo,
+        NetlinkDiagAttribute, NetlinkDiagAttributeValue, NetlinkProtocol,
+        NetlinkRequest, NetlinkResponse, NetlinkResponseHeader, RingInfo,
+        ShowFlags as NetlinkShowFlags, StateFlags as NetlinkStateFlags,
+    },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
         UnixDiagAttributeValue, UnixDiagName, UnixDiagReceiveQueueLength,
@@ -912,6 +918,146 @@ fn public_unix_messages_and_attributes_round_trip() {
 }
 
 #[test]
+fn public_netlink_messages_and_attributes_round_trip() {
+    for value in u8::MIN..=u8::MAX {
+        assert_eq!(NetlinkProtocol::from(value).as_u8(), value);
+    }
+    assert_eq!(NetlinkProtocol::default(), NetlinkProtocol::Route);
+    assert_eq!(NetlinkProtocol::from(4), NetlinkProtocol::SockDiag);
+    assert_eq!(NetlinkProtocol::from(255), NetlinkProtocol::All);
+    assert_eq!(NetlinkProtocol::from(17), NetlinkProtocol::Other(17));
+    assert_eq!(NetlinkProtocol::All.to_string(), "all");
+    assert_eq!(NetlinkProtocol::Other(99).to_string(), "99");
+
+    let request = NetlinkRequest::new()
+        .with_protocol(NetlinkProtocol::Route)
+        .with_inode(123)
+        .with_show_flags(
+            NetlinkShowFlags::MEMINFO
+                | NetlinkShowFlags::GROUPS
+                | NetlinkShowFlags::RING_CFG
+                | NetlinkShowFlags::FLAGS
+                | NetlinkShowFlags::from_bits_retain(1 << 31),
+        )
+        .with_cookie(SocketCookie::NO_COOKIE)
+        .with_remains(vec![0xaa, 0xbb]);
+    assert_eq!(request.protocol, NetlinkProtocol::Route);
+    assert_eq!(request.inode, 123);
+    assert_eq!(request.cookie, SocketCookie::NO_COOKIE);
+    assert_eq!(request.remains, [0xaa, 0xbb]);
+    assert!(request.show_flags.contains(NetlinkShowFlags::FLAGS));
+    assert_eq!(request.show_flags.bits() >> 31, 1);
+    assert_payload_round_trip(&request);
+    let default_request = NetlinkRequest::default();
+    assert_eq!(default_request.protocol, NetlinkProtocol::All);
+    assert!(default_request.remains.is_empty());
+    assert_payload_round_trip(&default_request);
+
+    let groups: NetlinkGroups = IntoIterator::into_iter([1, 33]).collect();
+    assert!(groups.contains(1));
+    assert!(groups.contains(33));
+    assert!(!groups.contains(2));
+    assert_eq!(groups.iter().collect::<Vec<_>>(), [1, 33]);
+    assert_eq!(groups.as_words(), &[1, 1]);
+    let mut mutable_groups = NetlinkGroups::new();
+    mutable_groups.add(0);
+    mutable_groups.add(2);
+    assert_eq!(mutable_groups.iter().collect::<Vec<_>>(), [2]);
+    assert_eq!(NetlinkGroups::default().iter().next(), None);
+
+    let mut mem_info = NetlinkMemInfo::new();
+    mem_info.sk_rmem_alloc = 1;
+    mem_info.sk_rcvbuf = 2;
+    mem_info.sk_wmem_alloc = 3;
+    mem_info.sk_sndbuf = 4;
+    mem_info.sk_forward_alloc = 5;
+    mem_info.sk_wmem_queued = 6;
+    mem_info.sk_optmem = 7;
+    let mem_info = mem_info.with_backlog_queue_length(8).with_drops(9);
+    assert_eq!(NetlinkMemInfo::parse(&emit(&mem_info)).unwrap(), mem_info);
+    assert_eq!(NetlinkMemInfo::default(), NetlinkMemInfo::new());
+
+    let ring = RingInfo::new(16 * 1024, 4, 8 * 1024, 8);
+    assert_eq!(RingInfo::parse(&emit(&ring)).unwrap(), ring);
+    assert_eq!(RingInfo::default(), RingInfo::new(0, 0, 0, 0));
+
+    let header = NetlinkResponseHeader::new(
+        SocketKind::Datagram,
+        NetlinkProtocol::Route,
+        SocketState::Other(0),
+        0x5678,
+        20238,
+        SocketCookie::new([1; 8]),
+    )
+    .with_kind(SocketKind::Raw)
+    .with_protocol(NetlinkProtocol::Route)
+    .with_state(SocketState::Established)
+    .with_portid(0x5678)
+    .with_dst_portid(0x1234)
+    .with_dst_group(5)
+    .with_inode(20238)
+    .with_cookie(SocketCookie::new([2; 8]));
+    assert_eq!(header.kind, SocketKind::Raw);
+    assert_eq!(header.protocol, NetlinkProtocol::Route);
+    assert_eq!(header.state, SocketState::Established);
+    assert_eq!(header.portid, 0x5678);
+    assert_eq!(header.dst_portid, 0x1234);
+    assert_eq!(header.dst_group, 5);
+    assert_eq!(header.inode, 20238);
+    assert_eq!(header.cookie, SocketCookie::new([2; 8]));
+    assert_payload_round_trip(&header);
+
+    let values = vec![
+        NetlinkDiagAttributeValue::MemInfo(mem_info),
+        NetlinkDiagAttributeValue::Groups(groups.clone()),
+        NetlinkDiagAttributeValue::RxRing(ring),
+        NetlinkDiagAttributeValue::TxRing(ring),
+        NetlinkDiagAttributeValue::Flags(
+            NetlinkStateFlags::all()
+                | NetlinkStateFlags::from_bits_retain(1 << 31),
+        ),
+        NetlinkDiagAttributeValue::Other(DefaultNla::new(99, vec![1, 2, 3])),
+    ];
+    let attributes: Vec<_> = values
+        .into_iter()
+        .map(|value| {
+            NetlinkDiagAttribute::new(value)
+                .with_flags(NlaFlags::NET_BYTE_ORDER)
+        })
+        .collect();
+    let response =
+        NetlinkResponse::new(header).with_attributes(attributes.clone());
+    assert_eq!(response.mem_info(), Some(&mem_info));
+    assert_eq!(response.groups(), Some(&groups));
+    assert_eq!(response.rx_ring(), Some(&ring));
+    assert_eq!(response.tx_ring(), Some(&ring));
+    assert_eq!(
+        response.state_flags(),
+        Some(
+            NetlinkStateFlags::all()
+                | NetlinkStateFlags::from_bits_retain(1 << 31)
+        )
+    );
+    assert_payload_round_trip(&response);
+    assert_eq!(NetlinkResponse::default().mem_info(), None);
+
+    let pushed = NetlinkResponse::default()
+        .with_attributes(Vec::new())
+        .push_attribute(attributes[0].clone());
+    assert_eq!(pushed.attributes.len(), 1);
+    assert_payload_round_trip(&pushed);
+    assert_eq!(NetlinkDiagAttribute::default().kind(), 0);
+    assert_eq!(NetlinkDiagAttribute::default().flags, NlaFlags::empty());
+
+    let raw_attribute = emit_nla(&attributes[5]);
+    let parsed = NetlinkDiagAttribute::parse(
+        &netlink_packet_core::NlaBuffer::new(&raw_attribute).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(parsed, attributes[5]);
+}
+
+#[test]
 fn public_message_context_and_destroy_apis_round_trip() {
     fn message_kind(message: &SockDiagMessage) -> &'static str {
         match message {
@@ -919,6 +1065,8 @@ fn public_message_context_and_destroy_apis_round_trip() {
             SockDiagMessage::InetResponse(_) => "inet-response",
             SockDiagMessage::UnixRequest(_) => "unix-request",
             SockDiagMessage::UnixResponse(_) => "unix-response",
+            SockDiagMessage::NetlinkRequest(_) => "netlink-request",
+            SockDiagMessage::NetlinkResponse(_) => "netlink-response",
             SockDiagMessage::Other(_) => "other",
             _ => "future",
         }
@@ -1032,6 +1180,28 @@ fn public_message_context_and_destroy_apis_round_trip() {
         unix_response_message
     );
 
+    let netlink_request = NetlinkRequest::new();
+    let netlink_request_payload = emit(&netlink_request);
+    let netlink_request_message =
+        SockDiagMessage::NetlinkRequest(netlink_request);
+    assert_eq!(message_kind(&netlink_request_message), "netlink-request");
+    assert!(netlink_request_message.is_netlink_request());
+    assert_eq!(
+        SockDiagMessage::parse_request(&netlink_request_payload).unwrap(),
+        netlink_request_message
+    );
+
+    let netlink_response = NetlinkResponse::default();
+    let netlink_response_payload = emit(&netlink_response);
+    let netlink_response_message =
+        SockDiagMessage::NetlinkResponse(Box::new(netlink_response));
+    assert_eq!(message_kind(&netlink_response_message), "netlink-response");
+    assert!(netlink_response_message.is_netlink_response());
+    assert_eq!(
+        SockDiagMessage::parse_response(&netlink_response_payload).unwrap(),
+        netlink_response_message
+    );
+
     let other = SockDiagMessage::Other(DefaultMessage::new(
         SOCK_DESTROY,
         vec![0xde, 0xad],
@@ -1103,6 +1273,10 @@ fn public_message_context_and_destroy_apis_round_trip() {
     .is_err());
     assert!(SockDiagDestroy::try_from_message(inet_response_message).is_err());
     assert!(SockDiagDestroy::try_from_message(unix_response_message).is_err());
+    assert!(SockDiagDestroy::try_from_message(netlink_request_message).is_err());
+    assert!(
+        SockDiagDestroy::try_from_message(netlink_response_message).is_err()
+    );
     assert!(SockDiagDestroy::try_from_message(SockDiagMessage::Other(
         DefaultMessage::new(SOCK_DIAG_BY_FAMILY, Vec::new()),
     ))

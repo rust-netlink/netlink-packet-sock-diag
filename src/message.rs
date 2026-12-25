@@ -12,7 +12,7 @@ use netlink_packet_core::{
     NLM_F_REQUEST,
 };
 
-use crate::{inet, unix};
+use crate::{inet, netlink, unix};
 
 const SOCK_DIAG_BY_FAMILY: u16 = 20;
 const SOCK_DESTROY: u16 = 21;
@@ -20,6 +20,7 @@ const SOCK_DESTROY: u16 = 21;
 const AF_INET: u8 = libc::AF_INET as u8;
 const AF_INET6: u8 = libc::AF_INET6 as u8;
 const AF_UNIX: u8 = libc::AF_UNIX as u8;
+const AF_NETLINK: u8 = libc::AF_NETLINK as u8;
 
 /// Direction of a sock-diag netlink message.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
@@ -136,6 +137,10 @@ pub enum SockDiagMessage {
     UnixRequest(unix::UnixRequest),
     /// An `AF_UNIX` `SOCK_DIAG_BY_FAMILY` response.
     UnixResponse(Box<unix::UnixResponse>),
+    /// An `AF_NETLINK` `SOCK_DIAG_BY_FAMILY` request.
+    NetlinkRequest(netlink::NetlinkRequest),
+    /// An `AF_NETLINK` `SOCK_DIAG_BY_FAMILY` response.
+    NetlinkResponse(Box<netlink::NetlinkResponse>),
     /// An address family or message type this crate does not decode.
     Other(DefaultMessage),
 }
@@ -159,6 +164,16 @@ impl SockDiagMessage {
     /// Return whether this is an `AF_UNIX` response.
     pub fn is_unix_response(&self) -> bool {
         matches!(self, SockDiagMessage::UnixResponse(_))
+    }
+
+    /// Return whether this is an `AF_NETLINK` request.
+    pub fn is_netlink_request(&self) -> bool {
+        matches!(self, SockDiagMessage::NetlinkRequest(_))
+    }
+
+    /// Return whether this is an `AF_NETLINK` response.
+    pub fn is_netlink_response(&self) -> bool {
+        matches!(self, SockDiagMessage::NetlinkResponse(_))
     }
 
     /// Parse a `SOCK_DIAG_BY_FAMILY` request payload.
@@ -244,6 +259,18 @@ impl SockDiagMessage {
                     unix::UnixResponse::parse(payload).context(err)?,
                 ))
             }
+            (SockDiagDirection::Request, AF_NETLINK) => {
+                let err = "invalid AF_NETLINK request";
+                SockDiagMessage::NetlinkRequest(
+                    netlink::NetlinkRequest::parse(payload).context(err)?,
+                )
+            }
+            (SockDiagDirection::Response, AF_NETLINK) => {
+                let err = "invalid AF_NETLINK response";
+                SockDiagMessage::NetlinkResponse(Box::new(
+                    netlink::NetlinkResponse::parse(payload).context(err)?,
+                ))
+            }
             (_, _) => {
                 return Ok(SockDiagMessage::Other(DefaultMessage::new(
                     SOCK_DIAG_BY_FAMILY,
@@ -281,6 +308,8 @@ impl Emitable for SockDiagMessage {
             InetResponse(ref msg) => msg.emit_nested(out)?,
             UnixRequest(ref msg) => msg.emit_nested(out)?,
             UnixResponse(ref msg) => msg.emit_nested(out)?,
+            NetlinkRequest(ref msg) => msg.emit_nested(out)?,
+            NetlinkResponse(ref msg) => msg.emit_nested(out)?,
             Other(ref msg) => msg.emit_nested(out)?,
         }
         Ok(())
@@ -367,6 +396,10 @@ impl SockDiagDestroy {
             | SockDiagMessage::UnixResponse(_) => Err(DecodeError::from(
                 "SOCK_DESTROY handlers are not implemented for AF_UNIX",
             )),
+            SockDiagMessage::NetlinkRequest(_)
+            | SockDiagMessage::NetlinkResponse(_) => Err(DecodeError::from(
+                "SOCK_DESTROY handlers are not implemented for AF_NETLINK",
+            )),
         }
     }
 }
@@ -438,12 +471,18 @@ mod tests {
     };
 
     use super::SockDiagMessage;
-    use crate::{inet::InetRequest, unix::UnixRequest, SockDiagDestroy};
+    use crate::{
+        inet::InetRequest,
+        netlink::{NetlinkRequest, NetlinkResponse},
+        unix::UnixRequest,
+        SockDiagDestroy,
+    };
 
     const SOCK_DIAG_BY_FAMILY: u16 = 20;
     const SOCK_DESTROY: u16 = 21;
     const AF_INET: u8 = libc::AF_INET as u8;
     const AF_PACKET: u8 = libc::AF_PACKET as u8;
+    const AF_NETLINK: u8 = libc::AF_NETLINK as u8;
     const IPPROTO_TCP: u8 = 6;
 
     fn emit<T: Emitable>(value: &T) -> Vec<u8> {
@@ -528,10 +567,36 @@ mod tests {
         for message in [
             SockDiagMessage::InetResponse(Box::default()),
             SockDiagMessage::UnixRequest(UnixRequest::default()),
+            SockDiagMessage::NetlinkRequest(NetlinkRequest::default()),
+            SockDiagMessage::NetlinkResponse(Box::<NetlinkResponse>::default()),
             SockDiagMessage::Other(DefaultMessage::new(0xffff, Vec::new())),
         ] {
             assert!(SockDiagDestroy::try_from_message(message).is_err());
         }
+    }
+
+    #[test]
+    fn netlink_request_and_response_use_family_dispatch() {
+        let request_payload = [
+            AF_NETLINK, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ];
+        let request_header =
+            netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+        let parsed =
+            SockDiagMessage::deserialize(&request_header, &request_payload)
+                .unwrap();
+        assert!(parsed.is_netlink_request());
+        assert_eq!(emit(&parsed), request_payload);
+
+        let response = NetlinkResponse::default();
+        let response_payload = emit(&response);
+        let response_header = netlink_header(SOCK_DIAG_BY_FAMILY, 0);
+        let parsed =
+            SockDiagMessage::deserialize(&response_header, &response_payload)
+                .unwrap();
+        assert!(parsed.is_netlink_response());
+        assert_eq!(emit(&parsed), response_payload);
     }
 
     #[test]
