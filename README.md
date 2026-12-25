@@ -23,6 +23,9 @@ complete socket round-trip.
 - Parsing is direction-aware. `SOCK_DIAG_BY_FAMILY` has the same netlink
   message type for requests and responses, so `SockDiagParseContext` or
   `SockDiagMessage::parse_with_flags` supplies the direction explicitly.
+- `INET_DIAG_INFO` is decoded according to the transport protocol, which
+  the caller supplies when the response does not name it. See
+  [SCTP information](#sctp-information).
 - Public request, response, header, attribute, and value types are
   `#[non_exhaustive]`. Construct them with builders and constructors, and
   include a wildcard arm when matching those enums.
@@ -31,8 +34,7 @@ complete socket round-trip.
   netlink, and TIPC, and for message types outside this crate's scope.
 
 The `rich_nlas` feature has been removed. `INET_DIAG_INFO` is always
-decoded into the typed `TcpInfo` model; feature flags never alter wire
-semantics.
+decoded into a typed model; feature flags never alter wire semantics.
 
 ## Constructing and emitting requests
 
@@ -144,6 +146,39 @@ shorter form. For non-`SOCK_DIAG_BY_FAMILY` messages or families without a
 dedicated decoder, parsing succeeds with the raw bytes in
 `SockDiagMessage::Other`.
 
+### SCTP information
+
+`INET_DIAG_INFO` contains `struct sctp_info` for SCTP sockets and
+`struct tcp_info` for TCP sockets, but the response does not tell which.
+Linux only names the protocol (`INET_DIAG_PROTOCOL`) of raw sockets and in
+notifications about destroyed sockets. For anything else, the caller has to
+remember what it asked for, as `ss` does, and pass it to the parser.
+Otherwise the attribute is decoded as `TcpInfo`.
+
+`NetlinkMessage<SockDiagMessage>` cannot carry the protocol, so deserialize
+the message as `NetlinkMessage<DefaultMessage>` first:
+
+```rust
+use netlink_packet_core::{DefaultMessage, NetlinkMessage, NetlinkPayload};
+use netlink_packet_sock_diag::{
+    inet::IpProtocol, SockDiagMessage, SockDiagParseContext,
+};
+
+// `wire` is the response to a request for `IpProtocol::Sctp`.
+let packet: NetlinkMessage<DefaultMessage> =
+    NetlinkMessage::deserialize(&wire[..])?;
+
+if let NetlinkPayload::InnerMessage(raw) = packet.payload {
+    let context = SockDiagParseContext::from_header(&packet.header)
+        .with_protocol(IpProtocol::Sctp);
+    let message = SockDiagMessage::parse_with_context(raw.payload(), context)?;
+
+    if let SockDiagMessage::InetResponse(response) = message {
+        let _state = response.sctp_info().map(|info| info.state);
+    }
+}
+```
+
 ## Full `TcpInfo` parsing
 
 `inet::TcpInfo` models the complete current Linux UAPI `struct tcp_info`
@@ -160,12 +195,15 @@ used by `netlink-packet-route`:
 - Packed option, window-scale, delivery-rate, and ECN fields use named
   types while preserving every wire bit.
 
+`inet::SctpInfo` treats shorter and longer payloads of `struct sctp_info`
+(368 bytes) the same way.
+
 The request and response decoders cover:
 
 - Inet memory counters (`INET_DIAG_MEMINFO` and seven-, eight-, and
-  nine-word `INET_DIAG_SKMEMINFO` layouts), `TcpInfo`, congestion-control
-  names, TOS, traffic class, shutdown flags, protocol, IPv6-only state,
-  socket mark, and class ID.
+  nine-word `INET_DIAG_SKMEMINFO` layouts), `TcpInfo`, `SctpInfo`,
+  congestion-control names, TOS, traffic class, shutdown flags, protocol,
+  IPv6-only state, socket mark, and class ID.
 - Modern response attributes: nested `INET_DIAG_ULP_INFO`, nested
   `INET_DIAG_SK_BPF_STORAGES`, `INET_DIAG_CGROUP_ID`, and
   `INET_DIAG_SOCKOPT`.
@@ -220,6 +258,7 @@ Useful traffic generators include:
 
 - `ss -4 -tani`: current 280-byte `INET_DIAG_INFO` and nine-word
   `INET_DIAG_SKMEMINFO`.
+- `ss -4 -Snai`: SCTP `INET_DIAG_INFO` of endpoints and associations.
 - `ss -t '( dport = :65535 )'`: request bytecode filter.
 - `ss -M -tan`: MPTCP `INET_DIAG_REQ_PROTOCOL`.
 - `ss --bpf-maps`: nested BPF-storage request.

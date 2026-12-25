@@ -4,6 +4,7 @@ mod attributes;
 mod request;
 mod request_attributes;
 mod response;
+mod sctp_info;
 mod socket_id;
 mod tcp_info;
 
@@ -30,6 +31,10 @@ pub use self::{
         InetDiagRequestAttributeValue,
     },
     response::{InetResponse, InetResponseHeader, Timer},
+    sctp_info::{
+        SctpAssociationState, SctpInfo, SctpPeerCapabilities, SctpSackFlags,
+        SctpSocketType, SctpTransportState,
+    },
     socket_id::{SocketId, SocketIdV4, SocketIdV6},
     tcp_info::{
         TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,

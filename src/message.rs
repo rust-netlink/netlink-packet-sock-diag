@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-use std::convert::TryFrom;
+use std::{
+    convert::TryFrom,
+    hash::{Hash, Hasher},
+};
 
 use netlink_packet_core::{
     append_bytes, DecodeError, DefaultMessage, EmitWriter, Emitable,
-    EncodeError, ErrorContext, NetlinkDeserializable, NetlinkHeader,
-    NetlinkMessagePayload, Parseable, ParseableParametrized, NLM_F_REQUEST,
+    EncodeError, ErrorContext, IpProtocol, NetlinkDeserializable,
+    NetlinkHeader, NetlinkMessagePayload, Parseable, ParseableParametrized,
+    NLM_F_REQUEST,
 };
 
 use crate::{inet, unix};
@@ -32,13 +36,21 @@ pub enum SockDiagDirection {
 ///
 /// `SOCK_DIAG_BY_FAMILY` uses the same message type for requests and
 /// responses, so the message type alone is not sufficient for decoding.
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+///
+/// The structure in `INET_DIAG_INFO` depends on the transport protocol, which
+/// most responses do not name. Only the sender of the request knows it, so
+/// dumps of SCTP sockets need [`SockDiagParseContext::with_protocol`].
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[non_exhaustive]
 pub struct SockDiagParseContext {
     /// Netlink message type (`nlmsg_type`).
     pub message_type: u16,
     /// Whether the payload is a request or response.
     pub direction: SockDiagDirection,
+    /// Transport protocol of the sockets in an inet response, if known.
+    ///
+    /// See [`SockDiagParseContext::with_protocol`].
+    pub protocol: Option<IpProtocol>,
 }
 
 impl SockDiagParseContext {
@@ -47,7 +59,19 @@ impl SockDiagParseContext {
         Self {
             message_type,
             direction,
+            protocol: None,
         }
+    }
+
+    /// Set the transport protocol that the request asked for.
+    ///
+    /// `INET_DIAG_INFO` is decoded as [`SctpInfo`](inet::SctpInfo) for
+    /// [`IpProtocol::Sctp`], and as [`TcpInfo`](inet::TcpInfo) for any other
+    /// protocol or when none is set. A response that names its protocol in
+    /// `INET_DIAG_PROTOCOL` takes precedence over this value.
+    pub const fn with_protocol(mut self, protocol: IpProtocol) -> Self {
+        self.protocol = Some(protocol);
+        self
     }
 
     /// Construct a request context.
@@ -78,6 +102,15 @@ impl SockDiagParseContext {
 impl Default for SockDiagParseContext {
     fn default() -> Self {
         Self::response(SOCK_DIAG_BY_FAMILY)
+    }
+}
+
+// `IpProtocol` does not implement `Hash`.
+impl Hash for SockDiagParseContext {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.message_type.hash(state);
+        self.direction.hash(state);
+        self.protocol.map(i32::from).hash(state);
     }
 }
 
@@ -151,34 +184,15 @@ impl SockDiagMessage {
         )
     }
 
-    /// Parse a payload using an explicit message type and direction.
+    /// Parse a payload using an explicit message type, direction, and
+    /// transport protocol.
     pub fn parse_with_context(
         payload: &[u8],
         context: SockDiagParseContext,
     ) -> Result<Self, DecodeError> {
-        Self::parse_with_direction(
-            payload,
-            context.message_type,
-            context.direction,
-        )
-    }
-
-    /// Return the netlink message type used to emit this message.
-    pub fn message_type(&self) -> u16 {
-        match self {
-            SockDiagMessage::Other(message) => message.message_type(),
-            _ => SOCK_DIAG_BY_FAMILY,
-        }
-    }
-
-    fn parse_with_direction(
-        payload: &[u8],
-        message_type: u16,
-        direction: SockDiagDirection,
-    ) -> Result<Self, DecodeError> {
-        if message_type != SOCK_DIAG_BY_FAMILY {
+        if context.message_type != SOCK_DIAG_BY_FAMILY {
             return Ok(SockDiagMessage::Other(DefaultMessage::new(
-                message_type,
+                context.message_type,
                 payload.to_vec(),
             )));
         }
@@ -192,7 +206,7 @@ impl SockDiagMessage {
         }
 
         let family = payload[0];
-        let message = match (direction, family) {
+        let message = match (context.direction, family) {
             (SockDiagDirection::Request, AF_INET)
             | (SockDiagDirection::Request, AF_INET6) => {
                 let err = "invalid AF_INET or AF_INET6 request";
@@ -210,7 +224,8 @@ impl SockDiagMessage {
             | (SockDiagDirection::Response, AF_INET6) => {
                 let err = "invalid AF_INET or AF_INET6 response";
                 SockDiagMessage::InetResponse(Box::new(
-                    inet::InetResponse::parse(payload).context(err)?,
+                    inet::InetResponse::parse_with_param(payload, context)
+                        .context(err)?,
                 ))
             }
             (SockDiagDirection::Response, AF_UNIX) => {
@@ -227,6 +242,14 @@ impl SockDiagMessage {
             }
         };
         Ok(message)
+    }
+
+    /// Return the netlink message type used to emit this message.
+    pub fn message_type(&self) -> u16 {
+        match self {
+            SockDiagMessage::Other(message) => message.message_type(),
+            _ => SOCK_DIAG_BY_FAMILY,
+        }
     }
 }
 
