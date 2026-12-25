@@ -11,14 +11,14 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     inet::{
         attributes::{
-            has_sctp_addresses, reported_protocol, InetDiagAddressList,
-            InetDiagAttribute, InetDiagAttributeValue, InetDiagBbrInfo,
-            InetDiagDctcpInfo, InetDiagMd5Signatures, InetDiagSkBpfStorages,
-            InetDiagSocketOptions, InetDiagVegasInfo, InetUlpInfo,
-            InetUlpMptcpInfo, InetUlpTlsInfo,
+            has_sctp_addresses, has_sctp_peer_addresses, reported_protocol,
+            InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
+            InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Signatures,
+            InetDiagSkBpfStorages, InetDiagSocketOptions, InetDiagVegasInfo,
+            InetUlpInfo, InetUlpMptcpInfo, InetUlpTlsInfo,
         },
         mptcp_info::MptcpInfo,
-        sctp_info::SctpInfo,
+        sctp_info::{SctpAssociationState, SctpInfo},
         socket_id::SocketIdBuffer,
         SocketId,
     },
@@ -31,7 +31,8 @@ use netlink_packet_core::{append_bytes, EncodeError};
 const AF_INET: u8 = libc::AF_INET as u8;
 const AF_INET6: u8 = libc::AF_INET6 as u8;
 
-/// The type of timer that is currently active for a TCP socket.
+/// The type of timer that is currently active for a TCP socket or an SCTP
+/// association.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub enum Timer {
@@ -65,6 +66,15 @@ pub enum Timer {
     DelayAck {
         /// Time until the timer expires.
         expires: Duration,
+    },
+    /// The retransmission timer (T3-rtx) for the primary path of an SCTP
+    /// association.
+    SctpRetransmit {
+        /// Time until the timer expires.
+        expires: Duration,
+        /// DATA chunks retransmitted so far because of an expired timer, on
+        /// any path. Only the low byte of this number is reported.
+        retransmitted_chunks: u8,
     },
     /// A timer value not yet known to this crate.
     Other {
@@ -115,14 +125,18 @@ pub(crate) struct InetResponseBuffer {
 }
 
 /// The response to a query for IPv4 or IPv6 sockets
+///
+/// Only the attributes tell whether a response is about an SCTP association,
+/// whose state and timer are numbered differently. Parse the whole
+/// [`InetResponse`] to get them right, not just the header.
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
 pub struct InetResponseHeader {
-    /// The socket state.
+    /// The socket state, or the state of the SCTP association.
     pub state: SocketState,
 
-    /// For TCP sockets, this field describes the type of timer
-    /// that is currently active for the socket.
+    /// For TCP sockets and SCTP associations, this field describes the type
+    /// of timer that is currently active.
     pub timer: Option<Timer>,
 
     /// The socket ID object.
@@ -206,8 +220,11 @@ impl Default for InetResponseHeader {
     }
 }
 
-impl Parseable<[u8]> for InetResponseHeader {
-    fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+impl InetResponseHeader {
+    fn parse_with_numbering(
+        payload: &[u8],
+        is_sctp_association: bool,
+    ) -> Result<Self, DecodeError> {
         let (raw, _) =
             InetResponseBuffer::ref_from_prefix(payload).map_err(|_| {
                 DecodeError::buffer_too_small(
@@ -230,35 +247,47 @@ impl Parseable<[u8]> for InetResponseHeader {
             SocketId::parse_with_param(raw.socket_id.as_bytes(), raw.family)
                 .context(err)?;
 
-        let timer = match raw.timer {
-            0 if raw.expires == 0 && raw.retransmits == 0 => None,
-            1 => Some(Timer::Retransmit {
+        let timer = match (is_sctp_association, raw.timer) {
+            (_, 0) if raw.expires == 0 && raw.retransmits == 0 => None,
+            (false, 1) => Some(Timer::Retransmit {
                 expires: Duration::from_millis(raw.expires as u64),
                 retransmits: raw.retransmits,
             }),
-            2 => Some(Timer::KeepAlive {
+            (false, 2) => Some(Timer::KeepAlive {
                 expires: Duration::from_millis(raw.expires as u64),
                 probes: raw.retransmits,
             }),
-            3 if raw.retransmits == 0 => Some(Timer::TimeWait {
+            (false, 3) if raw.retransmits == 0 => Some(Timer::TimeWait {
                 expires: Duration::from_millis(raw.expires as u64),
             }),
-            4 => Some(Timer::Probe {
+            (false, 4) => Some(Timer::Probe {
                 expires: Duration::from_millis(raw.expires as u64),
                 probes: raw.retransmits,
             }),
-            5 if raw.retransmits == 0 => Some(Timer::DelayAck {
+            (false, 5) if raw.retransmits == 0 => Some(Timer::DelayAck {
                 expires: Duration::from_millis(raw.expires as u64),
             }),
-            code => Some(Timer::Other {
+            (true, 4) => Some(Timer::SctpRetransmit {
+                expires: Duration::from_millis(raw.expires as u64),
+                retransmitted_chunks: raw.retransmits,
+            }),
+            (_, code) => Some(Timer::Other {
                 code,
                 expires: Duration::from_millis(raw.expires as u64),
                 retransmits: raw.retransmits,
             }),
         };
 
+        let state = if is_sctp_association {
+            SocketState::SctpAssociation(SctpAssociationState::from_u32(
+                raw.state.into(),
+            ))
+        } else {
+            SocketState::from(raw.state)
+        };
+
         Ok(Self {
-            state: SocketState::from(raw.state),
+            state,
             timer,
             socket_id,
             recv_queue: raw.recv_queue,
@@ -266,6 +295,12 @@ impl Parseable<[u8]> for InetResponseHeader {
             uid: raw.uid,
             inode: raw.inode,
         })
+    }
+}
+
+impl Parseable<[u8]> for InetResponseHeader {
+    fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::parse_with_numbering(payload, false)
     }
 }
 
@@ -302,6 +337,10 @@ impl TryFrom<&InetResponseHeader> for InetResponseBuffer {
             Some(Timer::DelayAck { expires }) => {
                 (5, encode_expires(*expires)?, 0)
             }
+            Some(Timer::SctpRetransmit {
+                expires,
+                retransmitted_chunks,
+            }) => (4, encode_expires(*expires)?, *retransmitted_chunks),
             Some(Timer::Other {
                 code,
                 expires,
@@ -310,13 +349,28 @@ impl TryFrom<&InetResponseHeader> for InetResponseBuffer {
             None => (0, 0, 0),
         };
 
+        let state = match header.state {
+            SocketState::SctpAssociation(state) => {
+                let state = state.as_u32();
+                u8::try_from(state).map_err(|_| {
+                    EncodeError::new(
+                        EncodeErrorKind::InvalidValue,
+                        format!(
+                            "SCTP association state does not fit in u8: {state}"
+                        ),
+                    )
+                })?
+            }
+            state => state.into(),
+        };
+
         let mut socket_id = [0u8; size_of::<SocketIdBuffer>()];
         socket_id.copy_from_slice(
             SocketIdBuffer::from(&header.socket_id).as_bytes(),
         );
         Ok(Self {
             family: header.family().into(),
-            state: header.state.into(),
+            state,
             timer,
             retransmits,
             socket_id,
@@ -557,13 +611,17 @@ impl ParseableParametrized<[u8], SockDiagParseContext> for InetResponse {
             ));
         }
 
-        let header =
-            InetResponseHeader::parse(&payload[..INET_RESPONSE_HEADER_LEN])
-                .context("failed to parse inet response header")?;
         let nlas = NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?;
         context.protocol = reported_protocol(nlas)
             .or(context.protocol)
             .or_else(|| has_sctp_addresses(nlas).then_some(IpProtocol::Sctp));
+        let is_sctp_association = context.protocol == Some(IpProtocol::Sctp)
+            && has_sctp_peer_addresses(nlas);
+        let header = InetResponseHeader::parse_with_numbering(
+            &payload[..INET_RESPONSE_HEADER_LEN],
+            is_sctp_association,
+        )
+        .context("failed to parse inet response header")?;
         let mut attributes = Vec::new();
         for nla_buf in nlas {
             attributes.push(

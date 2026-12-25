@@ -12,8 +12,9 @@ use zerocopy::{
 
 use crate::inet::InetDiagSocketAddress;
 
-// `sctpi_state` holds the kernel's own `enum sctp_state`. The values of the
-// UAPI `enum sctp_sstat_state`, used by `SCTP_STATUS`, are one higher.
+// `sctpi_state` and `idiag_state` hold the kernel's own `enum sctp_state`. The
+// values of the UAPI `enum sctp_sstat_state`, used by `SCTP_STATUS`, are one
+// higher.
 const SCTP_STATE_CLOSED: u32 = 0;
 const SCTP_STATE_COOKIE_WAIT: u32 = 1;
 const SCTP_STATE_COOKIE_ECHOED: u32 = 2;
@@ -35,7 +36,7 @@ const SCTP_SOCKET_TCP: u32 = 2;
 
 const SOCKADDR_STORAGE_LEN: usize = 128;
 
-/// State of an SCTP association (`sctpi_state`).
+/// State of an SCTP association (`enum sctp_state`).
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Hash)]
 #[non_exhaustive]
 pub enum SctpAssociationState {
@@ -343,11 +344,9 @@ pub(crate) struct SctpInfoBuffer {
 /// an association always shows [`SctpSocketType::OneToMany`], and an endpoint
 /// always shows [`SctpAssociationState::Closed`].
 ///
-/// Linux fills the response header of an association with SCTP states and
-/// timers, which [`InetResponseHeader`](crate::inet::InetResponseHeader)
-/// reads with the TCP numbering. An established association shows up there as
-/// [`SynRecv`](crate::SocketState::SynRecv), so use [`SctpInfo::state`]
-/// instead.
+/// The state in the response header tells them apart. It is a
+/// [`SocketState::SctpAssociation`](crate::SocketState::SctpAssociation) for
+/// associations, and any other state for endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SctpInfo {

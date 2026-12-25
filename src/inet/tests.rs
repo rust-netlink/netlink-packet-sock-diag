@@ -15,9 +15,10 @@ use crate::{
         InetDiagSkBpfStorages, InetRequest, InetResponse, InetResponseHeader,
         InetSkBpfStorageValue, InetTlsCipher, InetTlsConfig, InetTlsVersion,
         InetUlpInfo, InetUlpInfoAttribute, InetUlpInfoAttributeValue,
-        IpProtocol, MemInfo, MptcpSubflowFlags, RawProtocol, ShutdownFlags,
-        SocketCookie, SocketId, SocketIdV4, SocketIdV6, SocketState,
-        StateFlags, TcpCongestionState, TcpInfo, TcpInfoOptions, Timer,
+        IpProtocol, MemInfo, MptcpSubflowFlags, RawProtocol,
+        SctpAssociationState, ShutdownFlags, SocketCookie, SocketId,
+        SocketIdV4, SocketIdV6, SocketState, StateFlags, TcpCongestionState,
+        TcpInfo, TcpInfoOptions, Timer,
     },
     AddressFamily, NlaFlags,
 };
@@ -212,6 +213,16 @@ fn emit_rejects_timer_duration_overflow() {
         expires: Duration::from_millis(u32::MAX as u64 + 1),
         probes: 0,
     });
+
+    let mut buf = Vec::new();
+    assert!(response.emit(&mut buf).is_err());
+}
+
+#[test]
+fn emit_rejects_sctp_association_state_overflow() {
+    let mut response = (*RESP_TCP).clone();
+    response.header.state =
+        SocketState::SctpAssociation(SctpAssociationState::Other(256));
 
     let mut buf = Vec::new();
     assert!(response.emit(&mut buf).is_err());

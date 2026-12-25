@@ -5,6 +5,8 @@ use std::fmt;
 use bitflags::bitflags;
 use netlink_packet_core::{NLA_F_NESTED, NLA_F_NET_BYTEORDER};
 
+use crate::inet::SctpAssociationState;
+
 const AF_UNSPEC: u8 = libc::AF_UNSPEC as u8;
 const AF_UNIX: u8 = libc::AF_UNIX as u8;
 const AF_INET: u8 = libc::AF_INET as u8;
@@ -404,8 +406,9 @@ impl fmt::Display for AddressFamily {
 
 /// A socket state value as reported by sock-diag.
 ///
-/// These values share Linux's `enum` from `net/tcp_states.h`. Unknown values
-/// are retained in [`SocketState::Other`] and round-trip byte for byte.
+/// These values share Linux's `enum` from `net/tcp_states.h`, except for
+/// [`SocketState::SctpAssociation`]. Unknown values are retained in
+/// [`SocketState::Other`] and round-trip byte for byte.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[non_exhaustive]
 pub enum SocketState {
@@ -438,6 +441,11 @@ pub enum SocketState {
     NewSynRecv,
     /// `TCP_BOUND_INACTIVE`, a pseudo-state used by `inet_diag`
     BoundInactive,
+    /// The state of an SCTP association, which Linux numbers differently.
+    ///
+    /// SCTP sockets themselves use the other states, such as
+    /// [`SocketState::Listen`].
+    SctpAssociation(SctpAssociationState),
 }
 
 impl Default for SocketState {
@@ -449,6 +457,9 @@ impl Default for SocketState {
 impl SocketState {
     /// Construct a state while mapping every known value to its semantic
     /// variant.
+    ///
+    /// The value alone does not tell that it belongs to an SCTP association,
+    /// so this never returns [`SocketState::SctpAssociation`].
     pub const fn from_u8(value: u8) -> Self {
         match value {
             TCP_ESTABLISHED => Self::Established,
@@ -469,6 +480,9 @@ impl SocketState {
     }
 
     /// Return the byte emitted on the wire.
+    ///
+    /// An [`SctpAssociationState::Other`] above 255 is truncated here, while
+    /// emitting an inet response with it is an error.
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Established => TCP_ESTABLISHED,
@@ -484,6 +498,7 @@ impl SocketState {
             Self::Closing => TCP_CLOSING,
             Self::NewSynRecv => TCP_NEW_SYN_RECV,
             Self::BoundInactive => TCP_BOUND_INACTIVE,
+            Self::SctpAssociation(state) => state.as_u32() as u8,
             Self::Other(value) => value,
         }
     }

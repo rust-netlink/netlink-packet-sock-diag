@@ -97,9 +97,13 @@ fn request_attribute_round_trip(attribute: InetDiagRequestAttribute) {
 }
 
 fn response_attribute_round_trip(attribute: InetDiagAttribute) {
-    let response =
-        InetResponse::new(InetResponseHeader::new(SocketId::v4_dump()))
-            .push_attribute(attribute.clone());
+    let mut header = InetResponseHeader::new(SocketId::v4_dump());
+    if matches!(attribute.value, InetDiagAttributeValue::PeerAddresses(_)) {
+        // Only SCTP associations have peer addresses.
+        header.state =
+            SocketState::SctpAssociation(SctpAssociationState::Closed);
+    }
+    let response = InetResponse::new(header).push_attribute(attribute.clone());
     assert_payload_round_trip(&response);
 
     let raw = emit_nla(&attribute);
@@ -240,6 +244,7 @@ fn public_socket_types_and_cookies_are_constructible() {
             SocketState::Closing => "closing",
             SocketState::NewSynRecv => "new_syn_recv",
             SocketState::BoundInactive => "bound_inactive",
+            SocketState::SctpAssociation(_) => "sctp_association",
             _ => "future",
         }
     }
@@ -266,6 +271,10 @@ fn public_socket_types_and_cookies_are_constructible() {
         );
         assert_eq!(SocketState::from(u8::from(state)), state);
     }
+    let association =
+        SocketState::SctpAssociation(SctpAssociationState::Other(0x101));
+    assert_eq!(state_name(association), "sctp_association");
+    assert_eq!(association.as_u8(), 1);
     assert_eq!(state_name(SocketState::Other(0xff)), "other");
     assert_eq!(state_name(SocketState::default()), "other");
 
@@ -1221,6 +1230,36 @@ fn public_sctp_info_preserves_wire_bytes_and_follows_protocol() {
     ]);
     assert_eq!(response.sctp_info(), Some(&info));
     assert_payload_round_trip(&response);
+}
+
+#[test]
+fn public_sctp_association_header_round_trips() {
+    let state =
+        SocketState::SctpAssociation(SctpAssociationState::ShutdownSent);
+    for timer in [
+        None,
+        Some(Timer::SctpRetransmit {
+            expires: Duration::from_millis(10),
+            retransmitted_chunks: 1,
+        }),
+        Some(Timer::Other {
+            code: 1,
+            expires: Duration::from_millis(20),
+            retransmits: 2,
+        }),
+    ] {
+        let header = InetResponseHeader::default()
+            .with_state(state)
+            .with_timer(timer);
+        assert_payload_round_trip(
+            &InetResponse::new(header).push_attribute(
+                InetDiagAttributeValue::PeerAddresses(
+                    InetDiagAddressList::default(),
+                )
+                .into(),
+            ),
+        );
+    }
 }
 
 #[test]

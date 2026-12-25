@@ -155,6 +155,10 @@ sockets and in notifications about destroyed sockets.
 
 SCTP responses are recognized by their local and peer addresses
 (`INET_DIAG_LOCALS` and `INET_DIAG_PEERS`), which no other protocol reports.
+A dump lists each SCTP socket, followed by its associations. The latter have
+their own states and timer, which the response header shows as
+`SocketState::SctpAssociation` and `Timer::SctpRetransmit`.
+
 Nothing tells MPTCP from TCP, so the caller has to remember what it asked
 for, as `ss` does, and pass it to the parser. Otherwise the attribute is
 decoded as `TcpInfo`.
