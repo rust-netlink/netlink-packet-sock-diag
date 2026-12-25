@@ -9,11 +9,6 @@
 - Decide whether dedicated modules are needed for other sock-diag families
   (`AF_PACKET`, `AF_XDP`, `AF_VSOCK`, `AF_NETLINK`, and `AF_TIPC`). They
   currently round-trip through `SockDiagMessage::Other`.
-## API consistency
-
-- Decide whether to rename `UnixDiagAttributeValue::ReceiveQueueLength`
-  to `RqLen`, matching `UNIX_DIAG_RQLEN` and the state-dependent meaning
-  of `UnixDiagRqLen`.
 
 ## Release work
 
