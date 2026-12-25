@@ -12,7 +12,8 @@ use crate::{
         InetDiagAttribute, InetDiagAttributeValue as InetAttributeValue,
         InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Sig,
         InetDiagRequestAttributeValue as InetRequestValue, InetDiagSkV6Only,
-        InetDiagSocketOptionFlags, InetDiagVegasInfo, InetResponseHeader,
+        InetDiagSocketExtendedOptionFlags, InetDiagSocketOptionFlags,
+        InetDiagSocketOptions, InetDiagVegasInfo, InetResponseHeader,
         IpProtocol, RawProtocol, SocketCookie, SocketId, SocketIdV6,
         SocketState, Timer,
     },
@@ -249,6 +250,54 @@ fn inet6_response_from_nlmon_capture_round_trips() {
             })
             .count(),
         0
+    );
+}
+
+// nlmon capture on Linux 7.3.11 riscv64 of the kernel reply to
+// `ss -4 -tan --inet-sockopt` for a listener bound to 127.0.0.1:20001
+// (netlink header removed). Kernels with
+// `CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS`, such as x86_64, omit the
+// `INET_DIAG_PAD` that aligns the 64-bit cgroup ID.
+const PADDED_LISTENER_RESPONSE: &[u8] = &[
+    0x02, 0x0a, 0x00, 0x00, 0x4e, 0x21, 0x00, 0x00, 0x7f, 0x00, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x15, 0x04, 0x00, 0x00,
+    0x05, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x0f, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x0e, 0x00, 0x0c, 0x00, 0x15, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06, 0x00, 0x16, 0x00,
+    0x52, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn padded_inet_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(PADDED_LISTENER_RESPONSE, &header);
+
+    let SockDiagMessage::InetResponse(response) = message else {
+        panic!("expected an INET response");
+    };
+    let values: Vec<_> = response
+        .attributes
+        .into_iter()
+        .map(|attribute| attribute.value)
+        .collect();
+    assert_eq!(
+        values,
+        [
+            InetAttributeValue::Shutdown(ShutdownFlags::empty()),
+            InetAttributeValue::Mark(0),
+            InetAttributeValue::Padding(vec![]),
+            InetAttributeValue::CgroupId(1),
+            InetAttributeValue::SocketOptions(InetDiagSocketOptions::new(
+                InetDiagSocketOptionFlags::IS_ICSK
+                    | InetDiagSocketOptionFlags::MC_LOOP
+                    | InetDiagSocketOptionFlags::MC_ALL,
+                InetDiagSocketExtendedOptionFlags::empty(),
+            )),
+        ]
     );
 }
 

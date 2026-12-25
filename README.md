@@ -241,7 +241,10 @@ zero-fill and re-emission behavior.
 Architecture-dependent layouts have to be captured from a kernel for that
 architecture. A full-system QEMU guest is enough, while user-mode QEMU is
 not because it talks to the host kernel. The big-endian
-`INET_DIAG_SOCKOPT` values come from an s390x guest.
+`INET_DIAG_SOCKOPT` values come from an s390x guest. The `INET_DIAG_PAD`
+response comes from a riscv64 guest, since kernels with
+`CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS`, such as x86_64 and s390x, omit
+that attribute.
 
 ## Verification
 

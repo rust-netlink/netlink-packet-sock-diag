@@ -15,9 +15,7 @@
   to `RqLen`, matching `UNIX_DIAG_RQLEN` and the state-dependent meaning
   of `UnixDiagRqLen`.
 
-## Verification and release work
+## Release work
 
-- Capture `INET_DIAG_PAD`, which x86_64 and s390x kernels omit under
-  `CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS`.
 - Choose the next release version and date, promote the `[Unreleased]`
   `CHANGELOG` section to a release heading, and tag/publish it.
