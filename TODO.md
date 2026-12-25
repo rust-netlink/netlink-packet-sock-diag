@@ -17,10 +17,7 @@
 
 ## Verification and release work
 
-- Run the endian-aware `INET_DIAG_SOCKOPT` test on a real big-endian Linux
-  target or full-system emulator. The current
-  `s390x-unknown-linux-gnu` check verifies compilation only. If practical,
-  also capture `INET_DIAG_PAD`, which x86_64 kernels omit under
+- Capture `INET_DIAG_PAD`, which x86_64 and s390x kernels omit under
   `CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS`.
 - Choose the next release version and date, promote the `[Unreleased]`
   `CHANGELOG` section to a release heading, and tag/publish it.
