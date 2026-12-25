@@ -39,8 +39,8 @@ use netlink_packet_sock_diag::{
     },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
-        UnixDiagAttributeValue, UnixDiagName, UnixDiagRqLen, UnixRequest,
-        UnixResponse, UnixResponseHeader, Vfs,
+        UnixDiagAttributeValue, UnixDiagName, UnixDiagReceiveQueueLength,
+        UnixRequest, UnixResponse, UnixResponseHeader, Vfs,
     },
     AddressFamily, NlaFlags, SockDiagDestroy, SockDiagDirection,
     SockDiagMessage, SockDiagParseContext, SocketKind,
@@ -802,10 +802,13 @@ fn public_unix_messages_and_attributes_round_trip() {
         .with_backlog_queue_length(7)
         .with_drops(8);
     assert_eq!(UnixMemInfo::parse(&emit(&mem_info)).unwrap(), mem_info);
-    let rq_len = UnixDiagRqLen::new(5, 6);
-    assert_eq!(rq_len.receive_queue, 5);
-    assert_eq!(rq_len.send_queue, 6);
-    assert_eq!(UnixDiagRqLen::parse(&emit(&rq_len)).unwrap(), rq_len);
+    let queue_length = UnixDiagReceiveQueueLength::new(5, 6);
+    assert_eq!(queue_length.receive_queue, 5);
+    assert_eq!(queue_length.send_queue, 6);
+    assert_eq!(
+        UnixDiagReceiveQueueLength::parse(&emit(&queue_length)).unwrap(),
+        queue_length
+    );
 
     let values = vec![
         UnixDiagAttributeValue::Name(UnixDiagName::pathname("/tmp/socket")),
@@ -815,7 +818,7 @@ fn public_unix_messages_and_attributes_round_trip() {
         UnixDiagAttributeValue::Vfs(vfs),
         UnixDiagAttributeValue::Peer(300),
         UnixDiagAttributeValue::PendingConnections(vec![11, 22]),
-        UnixDiagAttributeValue::ReceiveQueueLength(rq_len),
+        UnixDiagAttributeValue::ReceiveQueueLength(queue_length),
         UnixDiagAttributeValue::MemInfo(mem_info),
         UnixDiagAttributeValue::Shutdown(
             ShutdownFlags::RECEIVE | ShutdownFlags::from_bits_retain(0x80),
@@ -869,9 +872,9 @@ fn public_unix_messages_and_attributes_round_trip() {
         .with_cookie(SocketCookie::new([3; 8]));
     let established =
         UnixResponse::new(established_header).with_attributes(vec![
-            UnixDiagAttributeValue::ReceiveQueueLength(UnixDiagRqLen::new(
-                77, 88,
-            ))
+            UnixDiagAttributeValue::ReceiveQueueLength(
+                UnixDiagReceiveQueueLength::new(77, 88),
+            )
             .into(),
         ]);
     assert_eq!(established.number_of_pending_connections(), None);

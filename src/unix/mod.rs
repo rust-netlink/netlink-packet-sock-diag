@@ -7,7 +7,7 @@ mod response;
 pub use self::{
     attributes::{
         MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
-        UnixDiagRqLen, Vfs,
+        UnixDiagReceiveQueueLength, Vfs,
     },
     request::{ShowFlags, StateFlags, UnixRequest},
     response::{UnixResponse, UnixResponseHeader},
