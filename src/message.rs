@@ -39,7 +39,8 @@ pub enum SockDiagDirection {
 ///
 /// The structure in `INET_DIAG_INFO` depends on the transport protocol, which
 /// most responses do not name. Only the sender of the request knows it, so
-/// dumps of SCTP sockets need [`SockDiagParseContext::with_protocol`].
+/// dumps of SCTP and MPTCP sockets need
+/// [`SockDiagParseContext::with_protocol`].
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[non_exhaustive]
 pub struct SockDiagParseContext {
@@ -66,9 +67,14 @@ impl SockDiagParseContext {
     /// Set the transport protocol that the request asked for.
     ///
     /// `INET_DIAG_INFO` is decoded as [`SctpInfo`](inet::SctpInfo) for
-    /// [`IpProtocol::Sctp`], and as [`TcpInfo`](inet::TcpInfo) for any other
+    /// [`IpProtocol::Sctp`], as [`MptcpInfo`](inet::MptcpInfo) for
+    /// [`IpProtocol::Mptcp`], and as [`TcpInfo`](inet::TcpInfo) for any other
     /// protocol or when none is set. A response that names its protocol in
     /// `INET_DIAG_PROTOCOL` takes precedence over this value.
+    ///
+    /// MPTCP does not fit into the request header, so for requests with an
+    /// `INET_DIAG_REQ_PROTOCOL` attribute, pass the protocol of that attribute
+    /// instead of [`InetRequest::protocol`](inet::InetRequest::protocol).
     pub const fn with_protocol(mut self, protocol: IpProtocol) -> Self {
         self.protocol = Some(protocol);
         self
