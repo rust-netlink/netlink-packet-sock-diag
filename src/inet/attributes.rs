@@ -2930,6 +2930,15 @@ mod tests {
         assert_eq!(&parsed, attribute);
     }
 
+    /// Frame `value` with an NLA header in the target byte order.
+    fn raw_nla(kind: u16, value: &[u8]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        DefaultNla::new(kind, value.to_vec())
+            .emit(&mut raw)
+            .unwrap();
+        raw
+    }
+
     #[test]
     fn socket_option_bitfields_follow_target_abi_byte_order() {
         let first = InetDiagSocketOptionFlags::RECV_ERR
@@ -2956,9 +2965,7 @@ mod tests {
         assert_eq!(first.bits(), expected_first);
         assert_eq!(second.bits(), expected_second);
 
-        let mut raw =
-            [0x06, 0x00, 0x00, 0x00, expected_first, wire_second, 0, 0];
-        raw[2..4].copy_from_slice(&INET_DIAG_SOCKOPT.to_ne_bytes());
+        let raw = raw_nla(INET_DIAG_SOCKOPT, &[expected_first, wire_second]);
         let attribute =
             InetDiagAttribute::parse(&NlaBuffer::new(&raw).unwrap()).unwrap();
         let InetDiagAttributeValue::SocketOptions(options) = &attribute.value
@@ -2976,6 +2983,59 @@ mod tests {
         let mut emitted = Vec::new();
         attribute.emit(&mut emitted).unwrap();
         assert_eq!(emitted, raw);
+    }
+
+    // `INET_DIAG_SOCKOPT` values from `nlmon` captures of `ss -4 -tan` and
+    // `ss -4 -wan` on Linux 7.3.10 x86_64 and Linux 7.3.11 s390x. Both
+    // kernels had the same sockets, each changing one option from its
+    // protocol's defaults so that every flag is checked against its own bit.
+    #[test]
+    fn captured_socket_options_match_kernel_bitfield_layout() {
+        type Flags = InetDiagSocketOptionFlags;
+        type Extended = InetDiagSocketExtendedOptionFlags;
+
+        let none = Extended::empty();
+        let raw = Flags::MC_LOOP | Flags::MC_ALL;
+        let tcp = raw | Flags::IS_ICSK;
+        for (x86_64, s390x, flags, extended_flags) in [
+            ([0x52, 0x00], [0x4a, 0x00], tcp, none),
+            ([0x53, 0x00], [0xca, 0x00], tcp | Flags::RECV_ERR, none),
+            ([0x56, 0x00], [0x6a, 0x00], tcp | Flags::FREE_BIND, none),
+            ([0x72, 0x00], [0x4e, 0x00], tcp | Flags::TRANSPARENT, none),
+            ([0x42, 0x00], [0x42, 0x00], tcp - Flags::MC_LOOP, none),
+            ([0x12, 0x00], [0x48, 0x00], tcp - Flags::MC_ALL, none),
+            (
+                [0x52, 0x01],
+                [0x4a, 0x80],
+                tcp,
+                Extended::BIND_ADDRESS_NO_PORT,
+            ),
+            ([0x52, 0x02], [0x4a, 0x40], tcp, Extended::RECV_ERR_RFC4884),
+            ([0x52, 0x04], [0x4a, 0x20], tcp, Extended::DEFER_CONNECT),
+            ([0x50, 0x00], [0x0a, 0x00], raw, none),
+            ([0x58, 0x00], [0x1a, 0x00], raw | Flags::HDR_INCL, none),
+            ([0xd0, 0x00], [0x0b, 0x00], raw | Flags::NODE_FRAG, none),
+        ] {
+            let wire = if cfg!(target_endian = "big") {
+                s390x
+            } else {
+                x86_64
+            };
+            let nla = raw_nla(INET_DIAG_SOCKOPT, &wire);
+            let attribute =
+                InetDiagAttribute::parse(&NlaBuffer::new(&nla).unwrap())
+                    .unwrap();
+            assert_eq!(
+                attribute.value,
+                InetDiagAttributeValue::SocketOptions(
+                    InetDiagSocketOptions::new(flags, extended_flags)
+                )
+            );
+
+            let mut emitted = Vec::new();
+            attribute.emit(&mut emitted).unwrap();
+            assert_eq!(emitted, nla);
+        }
     }
 
     #[test]
@@ -3258,14 +3318,13 @@ mod tests {
 
     #[test]
     fn nested_known_scalar_attributes_reject_wrong_lengths() {
-        let short_tls_version =
-            [0x05, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00, 0x00];
+        let short_tls_version = raw_nla(1, &[0x03]);
         assert!(InetUlpTlsAttribute::parse(
             &NlaBuffer::new(&short_tls_version).unwrap()
         )
         .is_err());
 
-        let short_mptcp_sequence = [0x08, 0x00, 0x04, 0x00, 1, 2, 3, 4];
+        let short_mptcp_sequence = raw_nla(4, &[1, 2, 3, 4]);
         assert!(InetUlpMptcpAttribute::parse(
             &NlaBuffer::new(&short_mptcp_sequence).unwrap()
         )

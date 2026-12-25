@@ -337,7 +337,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagBpfStorageRequest {
 
 #[cfg(test)]
 mod tests {
-    use netlink_packet_core::{Nla, NlaBuffer, Parseable};
+    use netlink_packet_core::{DefaultNla, Nla, NlaBuffer, Parseable};
 
     use super::{
         InetDiagBpfStorageRequestValue, InetDiagRequestAttribute,
@@ -345,9 +345,18 @@ mod tests {
     };
     use crate::{types::NlaFlags, IpProtocol};
 
+    /// Frame `value` with an NLA header in the target byte order.
+    fn raw_nla(kind: u16, value: &[u8]) -> Vec<u8> {
+        let mut raw = Vec::new();
+        DefaultNla::new(kind, value.to_vec())
+            .emit(&mut raw)
+            .unwrap();
+        raw
+    }
+
     #[test]
     fn nested_bpf_map_fd_round_trips_with_flags() {
-        let raw = [12, 0, 2, 0x80, 8, 0, 1, 0, 42, 0, 0, 0];
+        let raw = raw_nla(0x8002, &raw_nla(1, &42i32.to_ne_bytes()));
         let buffer = NlaBuffer::new(&raw).unwrap();
         let attribute = InetDiagRequestAttribute::parse(&buffer).unwrap();
         assert_eq!(attribute.flags, NlaFlags::NESTED);
@@ -369,7 +378,7 @@ mod tests {
 
     #[test]
     fn full_u32_protocol_is_preserved_losslessly() {
-        let raw = [8, 0, 3, 0, 0xff, 0xff, 0xff, 0xff];
+        let raw = raw_nla(3, &[0xff; 4]);
         let buffer = NlaBuffer::new(&raw).unwrap();
         let attribute = InetDiagRequestAttribute::parse(&buffer).unwrap();
         assert_eq!(

@@ -238,6 +238,11 @@ for older `SKMEMINFO` word counts and 104/232-byte `TcpInfo` payloads
 derive prefixes from current captured data and assert the documented
 zero-fill and re-emission behavior.
 
+Architecture-dependent layouts have to be captured from a kernel for that
+architecture. A full-system QEMU guest is enough, while user-mode QEMU is
+not because it talks to the host kernel. The big-endian
+`INET_DIAG_SOCKOPT` values come from an s390x guest.
+
 ## Verification
 
 Run tests on `dev` over the user SSH configuration:
@@ -257,4 +262,17 @@ cargo check --target s390x-unknown-linux-gnu
 ```
 
 The big-endian cross-check catches configuration and layout mistakes in
-code paths hidden by little-endian `nlmon` fixtures.
+code paths hidden by little-endian `nlmon` fixtures, but it only compiles
+them. To run the tests on big-endian, install an s390x cross compiler and
+user-mode QEMU (`gcc-s390x-linux-gnu`, `libc6-dev-s390x-cross`, and
+`qemu-user` on Debian):
+
+```sh
+CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
+CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUSTFLAGS='-C target-feature=+crt-static' \
+CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER=qemu-s390x \
+  cargo test --target s390x-unknown-linux-gnu
+```
+
+Fewer tests run there because the modules built around little-endian
+captures are compiled out.
