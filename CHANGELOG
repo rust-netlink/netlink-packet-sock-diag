@@ -38,6 +38,9 @@
    size calculations for protocol overhead.
  - Validate Unix address families, reserved header fields, malformed names,
    and incomplete memory or scalar attribute layouts.
+ - Report the retransmission timer of SCTP associations as
+   `Timer::SctpRetransmit` instead of `Timer::Probe`, and their state, which
+   has its own numbering, as `SocketState::SctpAssociation`.
 
 ## [0.5.0] - 2026-08-24
 ### Breaking changes

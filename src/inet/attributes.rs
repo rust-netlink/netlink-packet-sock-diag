@@ -2960,6 +2960,12 @@ pub(crate) fn has_sctp_addresses(mut nlas: NlasIterator<'_>) -> bool {
     })
 }
 
+/// Return whether there are peer addresses, which Linux reports for SCTP
+/// associations but not for the sockets they belong to.
+pub(crate) fn has_sctp_peer_addresses(mut nlas: NlasIterator<'_>) -> bool {
+    nlas.any(|nla| nla.kind_bare() == INET_DIAG_PEERS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
