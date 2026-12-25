@@ -3,8 +3,8 @@
 `netlink-packet-sock-diag` provides typed Linux `sock_diag` netlink
 request and response payloads without requiring callers to decode kernel
 UAPI structs by hand. It focuses on the families supported by this crate
-(`AF_INET`, `AF_INET6`, and `AF_UNIX`) plus typed inet `SOCK_DESTROY`
-requests.
+(`AF_INET`, `AF_INET6`, `AF_UNIX`, and `AF_NETLINK`) plus typed inet
+`SOCK_DESTROY` requests.
 
 This crate defines packet types only. Use it with
 [`netlink-packet-core`](https://crates.io/crates/netlink-packet-core) for
@@ -30,8 +30,8 @@ complete socket round-trip.
   `#[non_exhaustive]`. Construct them with builders and constructors, and
   include a wildcard arm when matching those enums.
 - `SockDiagMessage::Other(DefaultMessage)` preserves complete messages
-  for other sock-diag families, such as packet sockets, XDP, VSOCK,
-  netlink, and TIPC, and for message types outside this crate's scope.
+  for other sock-diag families, such as packet sockets, XDP, VSOCK, and
+  TIPC, and for message types outside this crate's scope.
 
 The `rich_nlas` feature has been removed. `INET_DIAG_INFO` is always
 decoded into a typed model; feature flags never alter wire semantics.
@@ -88,6 +88,22 @@ let request = UnixRequest::new()
 Trailing bytes after the fixed `unix_diag_req` header are retained in
 `UnixRequest::remains` and re-emitted unchanged.
 
+Netlink dump requests use a builder with a netlink protocol filter and
+attribute selection:
+
+```rust
+use netlink_packet_sock_diag::netlink::{
+    NetlinkProtocol, NetlinkRequest, ShowFlags,
+};
+
+let request = NetlinkRequest::new()
+    .with_protocol(NetlinkProtocol::All)
+    .with_show_flags(ShowFlags::MEMINFO | ShowFlags::GROUPS | ShowFlags::FLAGS);
+```
+
+Trailing bytes after the fixed `netlink_diag_req` header are retained in
+`NetlinkRequest::remains` and re-emitted unchanged.
+
 Inet requests can append typed `INET_DIAG_REQ_BYTECODE`,
 `INET_DIAG_REQ_SK_BPF_STORAGES`, and `INET_DIAG_REQ_PROTOCOL` attributes
 with `InetRequest::with_attributes` or `InetRequest::push_attribute`.
@@ -117,6 +133,12 @@ if let NetlinkPayload::InnerMessage(message) = packet.payload {
             let _inode = request.inode;
         }
         SockDiagMessage::UnixResponse(response) => {
+            let _header = &response.header;
+        }
+        SockDiagMessage::NetlinkRequest(request) => {
+            let _protocol = request.protocol;
+        }
+        SockDiagMessage::NetlinkResponse(response) => {
             let _header = &response.header;
         }
         SockDiagMessage::Other(raw) => {
@@ -218,6 +240,11 @@ The request and response decoders cover:
   `INET_DIAG_SOCKOPT`.
 - Unix pathname and abstract names, VFS identity, peer inode, pending
   connections, queue lengths, memory counters, shutdown flags, and UID.
+- Netlink socket memory counters (`NETLINK_DIAG_MEMINFO`), subscribed
+  multicast groups (`NETLINK_DIAG_GROUPS`), ring configuration
+  (`NETLINK_DIAG_RX_RING` and `NETLINK_DIAG_TX_RING`), and socket state
+  flags (`NETLINK_DIAG_FLAGS`). Unknown protocol numbers and group bits
+  round-trip losslessly.
 
 Malformed variable-length names, invalid reserved fields, partial memory
 counter layouts, and out-of-range text lengths are rejected.
@@ -274,6 +301,7 @@ Useful traffic generators include:
 - `ss --bpf-maps`: nested BPF-storage request.
 - `ss -xaem`: Unix name, VFS, pending connections, queues, memory, and
   shutdown attributes.
+- `ss -a -f netlink -e -m`: netlink groups and memory attributes.
 - `ss -tanime --cgroup --inet-sockopt`: cgroup ID and socket options.
 
 An `nlmon` frame starts with a 16-byte link-layer pseudo-header, followed

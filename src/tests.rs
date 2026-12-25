@@ -20,6 +20,10 @@ use crate::{
         SctpTransportState, SocketCookie, SocketId, SocketIdV6, SocketState,
         Timer,
     },
+    netlink::{
+        NetlinkProtocol, ShowFlags as NetlinkShowFlags,
+        StateFlags as NetlinkStateFlags,
+    },
     unix::{
         ShutdownFlags, SocketKind,
         UnixDiagAttributeValue as UnixAttributeValue, UnixDiagName,
@@ -1068,4 +1072,115 @@ fn unix_vfs_icons_and_meminfo_from_nlmon_capture_round_trip() {
     assert_eq!(mem.drops, Some(0));
     assert_eq!(response.max_datagram_size(), Some(212_960));
     assert_eq!(response.shutdown_flags(), Some(ShutdownFlags::empty()));
+}
+
+// nlmon capture on Linux 7.3.10 of the AF_NETLINK dump request made by
+// `ss -a -f netlink -e -m` (netlink header removed).
+const NETLINK_REQUEST: &[u8] = &[
+    0x10, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn netlink_request_from_nlmon_capture_round_trips() {
+    let header =
+        netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+    let message = assert_round_trip(NETLINK_REQUEST, &header);
+
+    let SockDiagMessage::NetlinkRequest(request) = &message else {
+        panic!("expected a netlink request");
+    };
+    assert_eq!(request.protocol, NetlinkProtocol::All);
+    assert_eq!(request.inode, 0);
+    assert_eq!(
+        request.show_flags,
+        NetlinkShowFlags::MEMINFO | NetlinkShowFlags::GROUPS
+    );
+    assert_eq!(request.cookie, SocketCookie::ZERO);
+    assert!(request.remains.is_empty());
+}
+
+// nlmon capture on Linux 7.3.10 of a kernel AF_NETLINK reply with groups and
+// memory information (netlink header removed).
+const NETLINK_RESPONSE: &[u8] = &[
+    0x10, 0x03, 0x00, 0x01, 0x29, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x70, 0x39, 0x00, 0x00, 0x37, 0x90, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x03, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn netlink_response_from_nlmon_capture_round_trips() {
+    let header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let message = assert_round_trip(NETLINK_RESPONSE, &header);
+    let SockDiagMessage::NetlinkResponse(response) = message else {
+        panic!("expected a netlink response");
+    };
+    assert_eq!(response.header.kind, SocketKind::Raw);
+    assert_eq!(response.header.protocol, NetlinkProtocol::Route);
+    assert_eq!(response.header.state, SocketState::Established);
+    assert_eq!(response.header.portid, 553);
+    assert_eq!(response.header.dst_portid, 0);
+    assert_eq!(response.header.dst_group, 0);
+    assert_eq!(response.header.inode, 14704);
+    assert_eq!(
+        response.header.cookie,
+        SocketCookie::new([0x37, 0x90, 0, 0, 0, 0, 0, 0])
+    );
+    assert_eq!(response.groups().unwrap().iter().collect::<Vec<_>>(), [1]);
+    let mem = response.mem_info().unwrap();
+    assert_eq!(mem.sk_rmem_alloc, 0);
+    assert_eq!(mem.sk_rcvbuf, 8_388_608);
+    assert_eq!(mem.sk_wmem_alloc, 0);
+    assert_eq!(mem.sk_sndbuf, 212_992);
+    assert_eq!(mem.sk_forward_alloc, 0);
+    assert_eq!(mem.sk_wmem_queued, 0);
+    assert_eq!(mem.sk_optmem, 0);
+    assert_eq!(mem.backlog_queue_length, Some(0));
+    assert_eq!(mem.drops, Some(0));
+    assert_eq!(response.state_flags(), None);
+}
+
+// nlmon capture on Linux 7.3.10 of a manual AF_NETLINK dump request for
+// NDIAG_SHOW_FLAGS and a reply reporting NETLINK_LISTEN_ALL_NSID (netlink
+// headers removed).
+const NETLINK_FLAGS_REQUEST: &[u8] = &[
+    0x10, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+
+const NETLINK_FLAGS_RESPONSE: &[u8] = &[
+    0x10, 0x03, 0x00, 0x01, 0xf7, 0x77, 0x2a, 0xab, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x74, 0x39, 0x00, 0x00, 0x3c, 0x90, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x10, 0x00, 0x00, 0x00,
+];
+
+#[test]
+fn netlink_flags_from_nlmon_capture_round_trip() {
+    let request_header =
+        netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_REQUEST | NLM_F_DUMP);
+    let request = assert_round_trip(NETLINK_FLAGS_REQUEST, &request_header);
+    let SockDiagMessage::NetlinkRequest(request) = &request else {
+        panic!("expected a netlink request");
+    };
+    assert_eq!(request.show_flags, NetlinkShowFlags::FLAGS);
+
+    let response_header = netlink_header(SOCK_DIAG_BY_FAMILY, NLM_F_MULTIPART);
+    let response = assert_round_trip(NETLINK_FLAGS_RESPONSE, &response_header);
+    let SockDiagMessage::NetlinkResponse(response) = response else {
+        panic!("expected a netlink response");
+    };
+    assert_eq!(response.header.kind, SocketKind::Raw);
+    assert_eq!(response.header.protocol, NetlinkProtocol::Route);
+    assert_eq!(response.header.state, SocketState::Established);
+    assert_eq!(response.header.portid, 0xab2a_77f7);
+    assert_eq!(response.header.inode, 0x3974);
+    assert_eq!(
+        response.state_flags(),
+        Some(NetlinkStateFlags::LISTEN_ALL_NSID)
+    );
+    assert_eq!(response.groups(), None);
 }

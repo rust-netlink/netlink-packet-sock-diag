@@ -16,6 +16,9 @@
  - Update to `netlink-packet-core` 1.0 and require Rust 1.77.
 
 ### New features
+ - Add typed `AF_NETLINK` socket diagnostics with `NetlinkRequest`,
+   `NetlinkResponse`, protocol and state types, memory counters, group
+   subscriptions, ring configuration, and socket state flags.
  - Add typed decoding for Vegas, DCTCP, BBR, SCTP address lists,
    `INET_DIAG_PAD`, and TCP MD5 signature response attributes.
  - Decode `INET_DIAG_INFO` of SCTP sockets as `SctpInfo`, and of MPTCP
