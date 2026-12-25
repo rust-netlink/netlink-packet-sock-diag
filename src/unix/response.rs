@@ -11,7 +11,7 @@ use crate::{
     types::{ShutdownFlags, SocketCookie, SocketKind, SocketState},
     unix::attributes::{
         MemInfo, UnixDiagAttribute, UnixDiagAttributeValue, UnixDiagName,
-        UnixDiagRqLen, Vfs,
+        UnixDiagReceiveQueueLength, Vfs,
     },
 };
 
@@ -279,7 +279,7 @@ impl UnixResponse {
         })
     }
 
-    fn receive_queue_length(&self) -> Option<UnixDiagRqLen> {
+    fn receive_queue_length(&self) -> Option<UnixDiagReceiveQueueLength> {
         self.attributes.iter().find_map(|attribute| {
             if let UnixDiagAttributeValue::ReceiveQueueLength(value) =
                 &attribute.value

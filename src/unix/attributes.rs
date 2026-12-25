@@ -127,24 +127,25 @@ impl Emitable for UnixDiagName {
     }
 }
 
-/// Decoded `struct unix_diag_rqlen` payload.
+/// Receive and send queue lengths of a Unix socket. This structure is known as
+/// `struct unix_diag_rqlen` in the kernel.
 ///
-/// The two words retain the UAPI names and interpretation changes with the
-/// socket state. For a listening socket, [`Self::receive_queue`] is the
-/// pending-connection count and [`Self::send_queue`] is the `listen(2)`
-/// backlog limit. For other sockets, they report the receive queue length
-/// and outgoing data memory accounting respectively.
+/// The meaning of both values depends on the socket state. For a listening
+/// socket, [`Self::receive_queue`] is the pending-connection count and
+/// [`Self::send_queue`] is the `listen(2)` backlog limit. For other sockets,
+/// they report the receive queue length and outgoing data memory accounting
+/// respectively.
 #[derive(Debug, Eq, PartialEq, Clone, Copy, Default)]
 #[non_exhaustive]
-pub struct UnixDiagRqLen {
+pub struct UnixDiagReceiveQueueLength {
     /// `udiag_rqueue`
     pub receive_queue: u32,
     /// `udiag_wqueue`
     pub send_queue: u32,
 }
 
-impl UnixDiagRqLen {
-    /// Construct from the two UAPI words.
+impl UnixDiagReceiveQueueLength {
+    /// Construct from the receive and send queue values.
     pub const fn new(receive_queue: u32, send_queue: u32) -> Self {
         Self {
             receive_queue,
@@ -164,7 +165,7 @@ impl UnixDiagRqLen {
     }
 }
 
-impl Emitable for UnixDiagRqLen {
+impl Emitable for UnixDiagReceiveQueueLength {
     fn emit_value(&self, out: &mut EmitWriter<'_>) -> Result<(), EncodeError> {
         append_u32(out, self.receive_queue);
         append_u32(out, self.send_queue);
@@ -231,9 +232,9 @@ pub enum UnixDiagAttributeValue {
     /// attribute is known as `UNIX_DIAG_ICONS` in the kernel.
     PendingConnections(Vec<u32>),
     /// Receive and outgoing queue information reported by
-    /// `UNIX_DIAG_RQLEN`. See [`UnixDiagRqLen`] for the state-dependent
-    /// interpretation.
-    ReceiveQueueLength(UnixDiagRqLen),
+    /// `UNIX_DIAG_RQLEN`. See [`UnixDiagReceiveQueueLength`] for the
+    /// state-dependent interpretation.
+    ReceiveQueueLength(UnixDiagReceiveQueueLength),
     /// Socket memory information. See [`MemInfo`] for more details.
     MemInfo(MemInfo),
     /// Shutdown state reported by `sk_shutdown`.
@@ -543,7 +544,7 @@ impl<'a> Parseable<NlaBuffer<'a>> for UnixDiagAttributeValue {
                 )
             }
             UNIX_DIAG_RQLEN => Self::ReceiveQueueLength(
-                UnixDiagRqLen::parse(payload)
+                UnixDiagReceiveQueueLength::parse(payload)
                     .context("invalid UNIX_DIAG_RQLEN value")?,
             ),
             UNIX_DIAG_MEMINFO => {
