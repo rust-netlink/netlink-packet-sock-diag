@@ -4,16 +4,16 @@ use std::{convert::TryFrom, mem::size_of, time::Duration};
 
 use netlink_packet_core::{
     DecodeError, EmitWriter, Emitable, EncodeErrorKind, ErrorContext,
-    NlasIterator, Parseable, ParseableParametrized,
+    IpProtocol, NlasIterator, Parseable, ParseableParametrized,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
     inet::{
         attributes::{
-            reported_protocol, InetDiagAddressList, InetDiagAttribute,
-            InetDiagAttributeValue, InetDiagBbrInfo, InetDiagDctcpInfo,
-            InetDiagMd5Signatures, InetDiagSkBpfStorages,
+            has_sctp_addresses, reported_protocol, InetDiagAddressList,
+            InetDiagAttribute, InetDiagAttributeValue, InetDiagBbrInfo,
+            InetDiagDctcpInfo, InetDiagMd5Signatures, InetDiagSkBpfStorages,
             InetDiagSocketOptions, InetDiagVegasInfo, InetUlpInfo,
             InetUlpMptcpInfo, InetUlpTlsInfo,
         },
@@ -561,9 +561,9 @@ impl ParseableParametrized<[u8], SockDiagParseContext> for InetResponse {
             InetResponseHeader::parse(&payload[..INET_RESPONSE_HEADER_LEN])
                 .context("failed to parse inet response header")?;
         let nlas = NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?;
-        if let Some(protocol) = reported_protocol(nlas) {
-            context = context.with_protocol(protocol);
-        }
+        context.protocol = reported_protocol(nlas)
+            .or(context.protocol)
+            .or_else(|| has_sctp_addresses(nlas).then_some(IpProtocol::Sctp));
         let mut attributes = Vec::new();
         for nla_buf in nlas {
             attributes.push(

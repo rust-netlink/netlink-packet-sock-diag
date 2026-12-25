@@ -19,7 +19,7 @@
  - Add typed decoding for Vegas, DCTCP, BBR, SCTP address lists,
    `INET_DIAG_PAD`, and TCP MD5 signature response attributes.
  - Decode `INET_DIAG_INFO` of SCTP sockets as `SctpInfo`, and of MPTCP
-   sockets as `MptcpInfo`, when the caller sets the protocol with
+   sockets as `MptcpInfo` when the caller sets the protocol with
    `SockDiagParseContext::with_protocol()`.
  - Add semantic builders for packed `TcpDeliveryRateFlags` and
    `TcpEcnOptions`, plus `SocketId::interface_id()`.

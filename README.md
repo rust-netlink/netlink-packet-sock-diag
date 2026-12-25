@@ -24,7 +24,7 @@ complete socket round-trip.
   message type for requests and responses, so `SockDiagParseContext` or
   `SockDiagMessage::parse_with_flags` supplies the direction explicitly.
 - `INET_DIAG_INFO` is decoded according to the transport protocol, which
-  the caller supplies when the response does not name it. See
+  the caller has to supply for MPTCP sockets. See
   [SCTP and MPTCP information](#sctp-and-mptcp-information).
 - Public request, response, header, attribute, and value types are
   `#[non_exhaustive]`. Construct them with builders and constructors, and
@@ -150,11 +150,14 @@ dedicated decoder, parsing succeeds with the raw bytes in
 
 `INET_DIAG_INFO` contains `struct sctp_info` for SCTP sockets,
 `struct mptcp_info` for MPTCP sockets, and `struct tcp_info` for TCP
-sockets, but the response does not tell which. Linux only names the
-protocol (`INET_DIAG_PROTOCOL`) of raw sockets and in notifications about
-destroyed sockets. For anything else, the caller has to remember what it
-asked for, as `ss` does, and pass it to the parser. Otherwise the attribute
-is decoded as `TcpInfo`.
+sockets, but Linux only names the protocol (`INET_DIAG_PROTOCOL`) of raw
+sockets and in notifications about destroyed sockets.
+
+SCTP responses are recognized by their local and peer addresses
+(`INET_DIAG_LOCALS` and `INET_DIAG_PEERS`), which no other protocol reports.
+Nothing tells MPTCP from TCP, so the caller has to remember what it asked
+for, as `ss` does, and pass it to the parser. Otherwise the attribute is
+decoded as `TcpInfo`.
 
 `NetlinkMessage<SockDiagMessage>` cannot carry the protocol, so deserialize
 the message as `NetlinkMessage<DefaultMessage>` first:
@@ -165,22 +168,20 @@ use netlink_packet_sock_diag::{
     inet::IpProtocol, SockDiagMessage, SockDiagParseContext,
 };
 
-// `wire` is the response to a request for `IpProtocol::Sctp`.
+// `wire` is the response to a request for `IpProtocol::Mptcp`.
 let packet: NetlinkMessage<DefaultMessage> =
     NetlinkMessage::deserialize(&wire[..])?;
 
 if let NetlinkPayload::InnerMessage(raw) = packet.payload {
     let context = SockDiagParseContext::from_header(&packet.header)
-        .with_protocol(IpProtocol::Sctp);
+        .with_protocol(IpProtocol::Mptcp);
     let message = SockDiagMessage::parse_with_context(raw.payload(), context)?;
 
     if let SockDiagMessage::InetResponse(response) = message {
-        let _state = response.sctp_info().map(|info| info.state);
+        let _token = response.mptcp_info().map(|info| info.token);
     }
 }
 ```
-
-For MPTCP, use `IpProtocol::Mptcp` and `InetResponse::mptcp_info`.
 
 ## Full `TcpInfo` parsing
 

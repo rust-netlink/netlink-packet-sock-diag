@@ -2952,6 +2952,14 @@ pub(crate) fn reported_protocol(
         .map(IpProtocol::from)
 }
 
+/// Return whether there are local or peer addresses, which Linux reports for
+/// SCTP sockets only.
+pub(crate) fn has_sctp_addresses(mut nlas: NlasIterator<'_>) -> bool {
+    nlas.any(|nla| {
+        matches!(nla.kind_bare(), INET_DIAG_LOCALS | INET_DIAG_PEERS)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

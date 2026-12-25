@@ -38,9 +38,8 @@ pub enum SockDiagDirection {
 /// responses, so the message type alone is not sufficient for decoding.
 ///
 /// The structure in `INET_DIAG_INFO` depends on the transport protocol, which
-/// most responses do not name. Only the sender of the request knows it, so
-/// dumps of SCTP and MPTCP sockets need
-/// [`SockDiagParseContext::with_protocol`].
+/// most responses do not name. Nothing tells MPTCP from TCP, so dumps of MPTCP
+/// sockets need [`SockDiagParseContext::with_protocol`].
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 #[non_exhaustive]
 pub struct SockDiagParseContext {
@@ -69,8 +68,13 @@ impl SockDiagParseContext {
     /// `INET_DIAG_INFO` is decoded as [`SctpInfo`](inet::SctpInfo) for
     /// [`IpProtocol::Sctp`], as [`MptcpInfo`](inet::MptcpInfo) for
     /// [`IpProtocol::Mptcp`], and as [`TcpInfo`](inet::TcpInfo) for any other
-    /// protocol or when none is set. A response that names its protocol in
-    /// `INET_DIAG_PROTOCOL` takes precedence over this value.
+    /// protocol. A response that names its protocol in `INET_DIAG_PROTOCOL`
+    /// takes precedence over this value.
+    ///
+    /// When the protocol is not known either way, an
+    /// [`InetResponse`](inet::InetResponse) with local or peer addresses is
+    /// taken for SCTP, and any other for TCP. Only SCTP reports these
+    /// addresses, and it always does.
     ///
     /// MPTCP does not fit into the request header, so for requests with an
     /// `INET_DIAG_REQ_PROTOCOL` attribute, pass the protocol of that attribute

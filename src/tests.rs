@@ -660,12 +660,15 @@ fn sctp_association_info_from_nlmon_capture_round_trips() {
     assert_eq!(response.sctp_info(), Some(&expected));
     assert!(response.peer_addresses().is_some());
 
-    // The response itself does not tell that it is about SCTP.
-    let response = InetResponse::parse(SCTP_ASSOCIATION_RESPONSE).unwrap();
+    // The addresses tell that this is SCTP, unless the caller knows better.
+    assert_eq!(
+        InetResponse::parse(SCTP_ASSOCIATION_RESPONSE).unwrap(),
+        response
+    );
+    let response =
+        parse_captured_response(SCTP_ASSOCIATION_RESPONSE, IpProtocol::Mptcp);
     assert_eq!(response.sctp_info(), None);
-    assert!(response.attributes.iter().any(|attribute| {
-        matches!(attribute.value, InetAttributeValue::TcpInfo(_))
-    }));
+    assert!(response.mptcp_info().is_some());
 }
 
 // `INET_DIAG_INFO` from the same capture for the endpoint of the other side,
