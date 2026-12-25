@@ -271,7 +271,8 @@ bitflags! {
     pub struct ExtensionFlags: u8 {
         /// Request `INET_DIAG_MEMINFO`.
         const MEMINFO = 1 << (INET_DIAG_MEMINFO - 1);
-        /// Request `INET_DIAG_INFO` (`tcp_info` or `sctp_info`).
+        /// Request `INET_DIAG_INFO` (`tcp_info`, `sctp_info`, or
+        /// `mptcp_info`).
         const INFO = 1 << (INET_DIAG_INFO - 1);
         /// Request `INET_DIAG_VEGASINFO`, `INET_DIAG_DCTCPINFO`, or
         /// `INET_DIAG_BBRINFO`.

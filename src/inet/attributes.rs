@@ -17,7 +17,7 @@ use netlink_packet_core::{
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
-    inet::{sctp_info::SctpInfo, tcp_info::TcpInfo},
+    inet::{mptcp_info::MptcpInfo, sctp_info::SctpInfo, tcp_info::TcpInfo},
     types::{AddressFamily, NlaFlags, ShutdownFlags},
     SockDiagParseContext,
 };
@@ -2661,6 +2661,8 @@ pub enum InetDiagAttributeValue {
     TcpInfo(TcpInfo),
     /// The SCTP information. See [`SockDiagParseContext::with_protocol`].
     SctpInfo(SctpInfo),
+    /// The MPTCP information. See [`SockDiagParseContext::with_protocol`].
+    MptcpInfo(MptcpInfo),
     /// Vegas congestion-control information.
     VegasInfo(InetDiagVegasInfo),
     /// the congestion control algorithm used
@@ -2726,7 +2728,7 @@ impl InetDiagAttributeValue {
         use self::InetDiagAttributeValue::*;
         match self {
             LegacyMemInfo(_) => INET_DIAG_MEMINFO,
-            TcpInfo(_) | SctpInfo(_) => INET_DIAG_INFO,
+            TcpInfo(_) | SctpInfo(_) | MptcpInfo(_) => INET_DIAG_INFO,
             VegasInfo(_) => INET_DIAG_VEGASINFO,
             Congestion(_) => INET_DIAG_CONG,
             Tos(_) => INET_DIAG_TOS,
@@ -2757,6 +2759,7 @@ impl InetDiagAttributeValue {
             LegacyMemInfo(value) => value.emit_nested(out)?,
             TcpInfo(value) => value.emit_nested(out)?,
             SctpInfo(value) => value.emit_nested(out)?,
+            MptcpInfo(value) => value.emit_nested(out)?,
             VegasInfo(value) => value.emit_nested(out)?,
             Congestion(s) => {
                 validate_utf8_c_string(
@@ -2827,6 +2830,9 @@ impl<'a> ParseableParametrized<NlaBuffer<'a>, SockDiagParseContext>
                 match context.protocol {
                     Some(IpProtocol::Sctp) => {
                         Self::SctpInfo(SctpInfo::parse(payload).context(err)?)
+                    }
+                    Some(IpProtocol::Mptcp) => {
+                        Self::MptcpInfo(MptcpInfo::parse(payload).context(err)?)
                     }
                     _ => Self::TcpInfo(TcpInfo::parse(payload).context(err)?),
                 }

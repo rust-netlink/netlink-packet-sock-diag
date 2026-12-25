@@ -30,12 +30,12 @@ use netlink_packet_sock_diag::{
         InetUlpInfoAttributeValue, InetUlpMptcpAttribute,
         InetUlpMptcpAttributeValue, InetUlpMptcpInfo, InetUlpTlsAttribute,
         InetUlpTlsAttributeValue, InetUlpTlsInfo, IpProtocol, LegacyMemInfo,
-        MemInfo, MptcpSubflowFlags, RawProtocol, SctpAssociationState,
-        SctpInfo, SctpPeerCapabilities, SctpSackFlags, SctpSocketType,
-        SctpTransportState, ShutdownFlags, SocketCookie, SocketId, SocketIdV4,
-        SocketIdV6, SocketState, StateFlags, TcpCongestionState,
-        TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo, TcpInfoOptions,
-        TcpWindowScale, Timer,
+        MemInfo, MptcpInfo, MptcpInfoFlags, MptcpSubflowFlags, RawProtocol,
+        SctpAssociationState, SctpInfo, SctpPeerCapabilities, SctpSackFlags,
+        SctpSocketType, SctpTransportState, ShutdownFlags, SocketCookie,
+        SocketId, SocketIdV4, SocketIdV6, SocketState, StateFlags,
+        TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
+        TcpInfoOptions, TcpWindowScale, Timer,
     },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
@@ -56,6 +56,8 @@ const TCP_INFO_BASE_LEN: usize = 104;
 const TCP_INFO_HISTORICAL_LEN: usize = 232;
 const TCP_INFO_CURRENT_LEN: usize = 280;
 const SCTP_INFO_LEN: usize = 368;
+const MPTCP_INFO_LEN: usize = 96;
+const MPTCP_INFO_LINUX_5_9_LEN: usize = 40;
 
 fn emit<T: Emitable>(value: &T) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -1216,4 +1218,31 @@ fn public_sctp_info_preserves_wire_bytes_and_follows_protocol() {
     ]);
     assert_eq!(response.sctp_info(), Some(&info));
     assert_payload_round_trip(&response);
+}
+
+#[test]
+fn public_mptcp_info_preserves_wire_bytes_and_follows_protocol() {
+    let raw: Vec<u8> = (0..MPTCP_INFO_LEN + 2).map(|byte| byte as u8).collect();
+    let info = MptcpInfo::parse(&raw).unwrap();
+    assert_eq!(info.remains, raw[MPTCP_INFO_LEN..]);
+    assert_eq!(emit(&info), raw);
+
+    let mut zero_filled = raw[..MPTCP_INFO_LINUX_5_9_LEN].to_vec();
+    let short = MptcpInfo::parse(&zero_filled).unwrap();
+    zero_filled.resize(MPTCP_INFO_LEN, 0);
+    assert_eq!(emit(&short), zero_filled);
+
+    let mut info = MptcpInfo::new();
+    info.flags = MptcpInfoFlags::FALLBACK;
+    info.token = 0x1234_5678;
+    let response = InetResponse::default().with_attributes(vec![
+        InetDiagAttributeValue::MptcpInfo(info.clone()).into(),
+    ]);
+    assert_eq!(response.mptcp_info(), Some(&info));
+    let context =
+        SockDiagParseContext::default().with_protocol(IpProtocol::Mptcp);
+    assert_eq!(
+        InetResponse::parse_with_param(&emit(&response), context).unwrap(),
+        response
+    );
 }

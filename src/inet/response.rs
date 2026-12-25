@@ -17,6 +17,7 @@ use crate::{
             InetDiagSocketOptions, InetDiagVegasInfo, InetUlpInfo,
             InetUlpMptcpInfo, InetUlpTlsInfo,
         },
+        mptcp_info::MptcpInfo,
         sctp_info::SctpInfo,
         socket_id::SocketIdBuffer,
         SocketId,
@@ -397,6 +398,21 @@ impl InetResponse {
     pub fn sctp_info(&self) -> Option<&SctpInfo> {
         self.attributes.iter().find_map(|attribute| {
             if let InetDiagAttributeValue::SctpInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Return decoded MPTCP information.
+    ///
+    /// See [`SockDiagParseContext::with_protocol`] for when it is available.
+    /// The TCP subflows of an MPTCP socket report
+    /// [`InetResponse::ulp_mptcp_info`] instead.
+    pub fn mptcp_info(&self) -> Option<&MptcpInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::MptcpInfo(info) = &attribute.value {
                 Some(info)
             } else {
                 None

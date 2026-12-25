@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 mod attributes;
+mod mptcp_info;
 mod request;
 mod request_attributes;
 mod response;
@@ -24,6 +25,7 @@ pub use self::{
         InetUlpTlsAttributeValue, InetUlpTlsInfo, LegacyMemInfo, MemInfo,
         MptcpSubflowFlags,
     },
+    mptcp_info::{MptcpInfo, MptcpInfoFlags},
     request::{ExtensionFlags, InetRequest, RawProtocol, StateFlags},
     request_attributes::{
         InetDiagBpfStorageRequest, InetDiagBpfStorageRequestValue,

@@ -2,9 +2,6 @@
 
 ## Wire coverage
 
-- Parse `INET_DIAG_INFO` payloads of MPTCP sockets as `mptcp_info` when
-  `SockDiagParseContext` names the protocol. They are currently decoded as
-  `TcpInfo`.
 - Decide how `InetResponseHeader` should expose the state and timer of SCTP
   associations. Linux fills them with SCTP values, which are currently read
   with the TCP numbering: an established association has the state
