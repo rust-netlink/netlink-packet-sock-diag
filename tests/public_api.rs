@@ -30,10 +30,12 @@ use netlink_packet_sock_diag::{
         InetUlpInfoAttributeValue, InetUlpMptcpAttribute,
         InetUlpMptcpAttributeValue, InetUlpMptcpInfo, InetUlpTlsAttribute,
         InetUlpTlsAttributeValue, InetUlpTlsInfo, IpProtocol, LegacyMemInfo,
-        MemInfo, MptcpSubflowFlags, RawProtocol, ShutdownFlags, SocketCookie,
-        SocketId, SocketIdV4, SocketIdV6, SocketState, StateFlags,
-        TcpCongestionState, TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo,
-        TcpInfoOptions, TcpWindowScale, Timer,
+        MemInfo, MptcpSubflowFlags, RawProtocol, SctpAssociationState,
+        SctpInfo, SctpPeerCapabilities, SctpSackFlags, SctpSocketType,
+        SctpTransportState, ShutdownFlags, SocketCookie, SocketId, SocketIdV4,
+        SocketIdV6, SocketState, StateFlags, TcpCongestionState,
+        TcpDeliveryRateFlags, TcpEcnOptions, TcpInfo, TcpInfoOptions,
+        TcpWindowScale, Timer,
     },
     unix::{
         MemInfo as UnixMemInfo, ShowFlags, UnixDiagAttribute,
@@ -53,6 +55,7 @@ const SK_DIAG_BPF_STORAGE_REQ_NONE: u16 = 0;
 const TCP_INFO_BASE_LEN: usize = 104;
 const TCP_INFO_HISTORICAL_LEN: usize = 232;
 const TCP_INFO_CURRENT_LEN: usize = 280;
+const SCTP_INFO_LEN: usize = 368;
 
 fn emit<T: Emitable>(value: &T) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -1184,4 +1187,33 @@ fn public_tcp_info_types_preserve_current_and_legacy_layouts() {
     assert_eq!(TcpDeliveryRateFlags::default().as_wire(), 0);
     assert_eq!(TcpEcnOptions::default().as_wire(), 0);
     assert_eq!(TcpCongestionState::default(), TcpCongestionState::Open);
+}
+
+#[test]
+fn public_sctp_info_preserves_wire_bytes_and_follows_protocol() {
+    let raw: Vec<u8> = (0..SCTP_INFO_LEN + 2).map(|byte| byte as u8).collect();
+    let info = SctpInfo::parse(&raw).unwrap();
+    assert_eq!(info.remains, raw[SCTP_INFO_LEN..]);
+    assert_eq!(emit(&info), raw);
+
+    let mut zero_filled = raw[..SCTP_INFO_LEN - 24].to_vec();
+    let short = SctpInfo::parse(&zero_filled).unwrap();
+    zero_filled.resize(SCTP_INFO_LEN, 0);
+    assert_eq!(emit(&short), zero_filled);
+
+    let mut info = SctpInfo::new();
+    info.state = SctpAssociationState::ShutdownPending;
+    info.peer_capabilities =
+        SctpPeerCapabilities::RECONF | SctpPeerCapabilities::IPV4;
+    info.sack_flags = SctpSackFlags::SACK_NEEDED;
+    info.primary_address =
+        InetDiagSocketAddress::from_socket_addr("[::1]:20001".parse().unwrap());
+    info.primary_state = SctpTransportState::Active;
+    info.socket_type = SctpSocketType::OneToOne;
+    let response = InetResponse::default().with_attributes(vec![
+        InetDiagAttributeValue::SctpInfo(info.clone()).into(),
+        InetDiagAttributeValue::Protocol(IpProtocol::Sctp).into(),
+    ]);
+    assert_eq!(response.sctp_info(), Some(&info));
+    assert_payload_round_trip(&response);
 }

@@ -11,15 +11,18 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 use crate::{
     inet::{
         attributes::{
-            InetDiagAddressList, InetDiagAttribute, InetDiagAttributeValue,
-            InetDiagBbrInfo, InetDiagDctcpInfo, InetDiagMd5Signatures,
-            InetDiagSkBpfStorages, InetDiagSocketOptions, InetDiagVegasInfo,
-            InetUlpInfo, InetUlpMptcpInfo, InetUlpTlsInfo,
+            reported_protocol, InetDiagAddressList, InetDiagAttribute,
+            InetDiagAttributeValue, InetDiagBbrInfo, InetDiagDctcpInfo,
+            InetDiagMd5Signatures, InetDiagSkBpfStorages,
+            InetDiagSocketOptions, InetDiagVegasInfo, InetUlpInfo,
+            InetUlpMptcpInfo, InetUlpTlsInfo,
         },
+        sctp_info::SctpInfo,
         socket_id::SocketIdBuffer,
         SocketId,
     },
     types::{AddressFamily, SocketState},
+    SockDiagParseContext,
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -388,6 +391,19 @@ impl InetResponse {
         self.ulp_info().and_then(InetUlpInfo::mptcp)
     }
 
+    /// Return decoded SCTP information.
+    ///
+    /// See [`SockDiagParseContext::with_protocol`] for when it is available.
+    pub fn sctp_info(&self) -> Option<&SctpInfo> {
+        self.attributes.iter().find_map(|attribute| {
+            if let InetDiagAttributeValue::SctpInfo(info) = &attribute.value {
+                Some(info)
+            } else {
+                None
+            }
+        })
+    }
+
     /// Return decoded Vegas congestion-control information.
     pub fn vegas_info(&self) -> Option<&InetDiagVegasInfo> {
         self.attributes.iter().find_map(|attribute| {
@@ -508,6 +524,16 @@ impl Default for InetResponse {
 
 impl Parseable<[u8]> for InetResponse {
     fn parse(payload: &[u8]) -> Result<Self, DecodeError> {
+        Self::parse_with_param(payload, SockDiagParseContext::default())
+    }
+}
+
+/// Only [`SockDiagParseContext::protocol`] is used.
+impl ParseableParametrized<[u8], SockDiagParseContext> for InetResponse {
+    fn parse_with_param(
+        payload: &[u8],
+        mut context: SockDiagParseContext,
+    ) -> Result<Self, DecodeError> {
         if payload.len() < INET_RESPONSE_HEADER_LEN {
             return Err(DecodeError::buffer_too_small(
                 payload.len(),
@@ -518,11 +544,14 @@ impl Parseable<[u8]> for InetResponse {
         let header =
             InetResponseHeader::parse(&payload[..INET_RESPONSE_HEADER_LEN])
                 .context("failed to parse inet response header")?;
+        let nlas = NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?;
+        if let Some(protocol) = reported_protocol(nlas) {
+            context = context.with_protocol(protocol);
+        }
         let mut attributes = Vec::new();
-        for nla_buf in NlasIterator::new(&payload[INET_RESPONSE_HEADER_LEN..])?
-        {
+        for nla_buf in nlas {
             attributes.push(
-                InetDiagAttribute::parse(&nla_buf)
+                InetDiagAttribute::parse_with_param(&nla_buf, context)
                     .context("failed to parse inet response attributes")?,
             );
         }

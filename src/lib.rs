@@ -16,7 +16,8 @@
 //! preserves unknown enumeration values and flag bits. Parsing is
 //! direction-aware through [`SockDiagParseContext`]; use
 //! [`SockDiagMessage::parse_with_flags`] when a netlink header is
-//! available.
+//! available. Decoding SCTP information also needs the transport protocol,
+//! see [`SockDiagParseContext::with_protocol`].
 
 /// INET and INET6 socket diagnostic messages.
 pub mod inet;

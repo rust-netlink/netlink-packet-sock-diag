@@ -12,12 +12,14 @@ use netlink_packet_core::{
     append_u16, append_u32, append_u64, parse_u16, parse_u32, parse_u64,
     parse_u8, DecodeError, DefaultNla, EmitWriter, Emitable, EncodeErrorKind,
     ErrorContext, IpProtocol, Nla, NlaBuffer, NlasIterator, Parseable,
+    ParseableParametrized,
 };
 use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use crate::{
-    inet::tcp_info::TcpInfo,
+    inet::{sctp_info::SctpInfo, tcp_info::TcpInfo},
     types::{AddressFamily, NlaFlags, ShutdownFlags},
+    SockDiagParseContext,
 };
 
 use netlink_packet_core::{append_bytes, EncodeError};
@@ -2644,7 +2646,7 @@ impl Default for InetDiagAttribute {
 }
 
 /// The decoded value of an inet sock-diag attribute.
-// TcpInfo is an inline decoded UAPI struct; keep the variant unboxed.
+// The largest variants are inline decoded UAPI structs; keep them unboxed.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, PartialEq, Eq, Clone)]
 #[non_exhaustive]
@@ -2657,6 +2659,8 @@ pub enum InetDiagAttributeValue {
     LegacyMemInfo(LegacyMemInfo),
     /// the TCP information
     TcpInfo(TcpInfo),
+    /// The SCTP information. See [`SockDiagParseContext::with_protocol`].
+    SctpInfo(SctpInfo),
     /// Vegas congestion-control information.
     VegasInfo(InetDiagVegasInfo),
     /// the congestion control algorithm used
@@ -2722,7 +2726,7 @@ impl InetDiagAttributeValue {
         use self::InetDiagAttributeValue::*;
         match self {
             LegacyMemInfo(_) => INET_DIAG_MEMINFO,
-            TcpInfo(_) => INET_DIAG_INFO,
+            TcpInfo(_) | SctpInfo(_) => INET_DIAG_INFO,
             VegasInfo(_) => INET_DIAG_VEGASINFO,
             Congestion(_) => INET_DIAG_CONG,
             Tos(_) => INET_DIAG_TOS,
@@ -2752,6 +2756,7 @@ impl InetDiagAttributeValue {
         match self {
             LegacyMemInfo(value) => value.emit_nested(out)?,
             TcpInfo(value) => value.emit_nested(out)?,
+            SctpInfo(value) => value.emit_nested(out)?,
             VegasInfo(value) => value.emit_nested(out)?,
             Congestion(s) => {
                 validate_utf8_c_string(
@@ -2799,6 +2804,18 @@ impl InetDiagAttributeValue {
 
 impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        Self::parse_with_param(buf, SockDiagParseContext::default())
+    }
+}
+
+/// Only [`SockDiagParseContext::protocol`] is used.
+impl<'a> ParseableParametrized<NlaBuffer<'a>, SockDiagParseContext>
+    for InetDiagAttributeValue
+{
+    fn parse_with_param(
+        buf: &NlaBuffer<'a>,
+        context: SockDiagParseContext,
+    ) -> Result<Self, DecodeError> {
         let payload = buf.value();
         Ok(match buf.kind_bare() {
             INET_DIAG_MEMINFO => {
@@ -2807,7 +2824,12 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
             }
             INET_DIAG_INFO => {
                 let err = "invalid INET_DIAG_INFO value";
-                Self::TcpInfo(TcpInfo::parse(payload).context(err)?)
+                match context.protocol {
+                    Some(IpProtocol::Sctp) => {
+                        Self::SctpInfo(SctpInfo::parse(payload).context(err)?)
+                    }
+                    _ => Self::TcpInfo(TcpInfo::parse(payload).context(err)?),
+                }
             }
             INET_DIAG_VEGASINFO => Self::VegasInfo(
                 InetDiagVegasInfo::parse(payload)
@@ -2894,11 +2916,34 @@ impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttributeValue {
 
 impl<'a> Parseable<NlaBuffer<'a>> for InetDiagAttribute {
     fn parse(buf: &NlaBuffer<'a>) -> Result<Self, DecodeError> {
+        Self::parse_with_param(buf, SockDiagParseContext::default())
+    }
+}
+
+/// Only [`SockDiagParseContext::protocol`] is used.
+impl<'a> ParseableParametrized<NlaBuffer<'a>, SockDiagParseContext>
+    for InetDiagAttribute
+{
+    fn parse_with_param(
+        buf: &NlaBuffer<'a>,
+        context: SockDiagParseContext,
+    ) -> Result<Self, DecodeError> {
         let flags = NlaFlags::from_bits_truncate(buf.kind());
-        let value = InetDiagAttributeValue::parse(buf)
+        let value = InetDiagAttributeValue::parse_with_param(buf, context)
             .context("failed to parse inet diagnostic attribute")?;
         Ok(Self { flags, value })
     }
+}
+
+/// Return the protocol named by the first `INET_DIAG_PROTOCOL` attribute.
+///
+/// A malformed value is ignored here and rejected once it is decoded.
+pub(crate) fn reported_protocol(
+    mut nlas: NlasIterator<'_>,
+) -> Option<IpProtocol> {
+    nlas.find(|nla| nla.kind_bare() == INET_DIAG_PROTOCOL)
+        .and_then(|nla| parse_u8(nla.value()).ok())
+        .map(IpProtocol::from)
 }
 
 #[cfg(test)]
