@@ -1,49 +1,76 @@
 # Changelog
-## [Unreleased]
+## [1.0.0-rc1] - 2026-12-28
 ### Breaking changes
  - Require direction-aware parsing for sock-diag payloads and honor
    `NLM_F_REQUEST` when deserializing complete netlink messages.
+   (3b14b61, 7b8eb0b, 21d5ec1, 6cb91da)
  - Replace raw UAPI constant re-exports with private consumer-local values,
-   and expose wire-value types only through family roots.
+   make public exports explicit, and expose wire-value types only through
+   family roots. (e9fc230, 4621ae7, 380c9b9)
+ - Mark public request, response, attribute, and value types
+   non-exhaustive, and add constructors and fluent builders. (61a600f)
+ - Rename diagnostic attribute enums and response fields to
+   `InetDiagAttribute`, `UnixDiagAttribute`, and `attributes`, and store
+   them in `Vec` instead of `SmallVec`. (19e6c7a)
  - Model socket families, states, kinds, cookies, flags, requests, and
    `SOCK_DESTROY` messages with lossless named Rust types.
+   (44cc73e, 8db6d48, efaf312, 6ab3029, c6a496a, ad5c85b)
  - Decode complete current `TcpInfo` payloads, legacy memory prefixes,
    nested BPF storage data, and typed TLS and MPTCP ULP payloads.
+   (1a78eb1, f4b5e7c, fcd32f5, ec00366, 7a42977)
  - Store opaque `SockDiagDestroy` payloads as bytes instead of allowing a
-   mismatched `DefaultMessage` type.
+   mismatched `DefaultMessage` type. (4a8093c)
  - Replace raw `INET_DIAG_SKV6ONLY`, Unix RQLEN, and socket-option values
    with named types that preserve unknown wire values.
- - Update to `netlink-packet-core` 1.0 and require Rust 1.77.
+   (c92c6ae, 317933e, 19d3b31, 05bdc5b)
+ - Update to `netlink-packet-core` 1.0 and `netlink-sys` 1.0.0-rc3, and
+   require Rust 1.77. (308f423, 600f8a4, d4e617f, 3fd38e9, 893896c,
+   5fc62f4)
 
 ### New features
  - Add typed `AF_NETLINK` socket diagnostics with `NetlinkRequest`,
    `NetlinkResponse`, protocol and state types, memory counters, group
-   subscriptions, ring configuration, and socket state flags.
+   subscriptions, ring configuration, and socket state flags. (318bd03)
  - Add typed decoding for Vegas, DCTCP, BBR, SCTP address lists,
-   `INET_DIAG_PAD`, and TCP MD5 signature response attributes.
+   `INET_DIAG_PAD`, and TCP MD5 signature response attributes. (ef5ca58)
  - Decode `INET_DIAG_INFO` of SCTP sockets as `SctpInfo`, and of MPTCP
    sockets as `MptcpInfo` when the caller sets the protocol with
    `SockDiagParseContext::with_protocol()`.
+   (d09f591, c635b47, 60d1fee)
+ - Decode Unix UID requests and responses and expose decoded VFS details.
+   (202157e, 3308d58)
  - Add semantic builders for packed `TcpDeliveryRateFlags` and
-   `TcpEcnOptions`, plus `SocketId::interface_id()`.
+   `TcpEcnOptions`, plus `SocketId::interface_id()`. (6829765, e590665)
+ - Derive `Copy` and `Default` for sock-diag flag masks. (cb86de2)
  - Expose parsed request/response headers, attributes, timers, memory
    counters, socket identifiers, and Unix diagnostics through documented
    constructors, accessors, and family-root re-exports.
+   (3308d58, 202157e, 61a600f, 0054e40)
  - Add external public-API round-trip coverage and `nlmon` captures for
    current Linux sock-diag request and response formats.
+   (da18511, 0054e40, a22bca6, f3e9ffa, a613f4b)
 
 ### Bug fixes
  - Correct `TcpInfo` packed bitfield layouts and `INET_DIAG_SOCKOPT`
    bitfields on both little- and big-endian targets.
+   (c8a2bf4, 2dedae5, f3e9ffa)
  - Preserve unknown trailing request, template, attribute, and `TcpInfo`
-   bytes during parse and emission round trips.
- - Return the correct Unix RQLEN send-queue word and update Unix datagram
-   size calculations for protocol overhead.
+   bytes and NLA flags during parse and emission round trips.
+   (8db6d48, 1a78eb1, 14275d5, f4b5e7c, ec00366, 7f34e67, 7a42977)
+ - Return the correct Unix RQLEN send-queue word, update Unix datagram
+   size calculations for protocol overhead, and align Unix memory fields
+   with kernel `sk_*` counters. (cccba49, 87f9622, bda03a6)
  - Validate Unix address families, reserved header fields, malformed names,
-   and incomplete memory or scalar attribute layouts.
+   incomplete memory or scalar attribute layouts, and pending-connection
+   inode chunks instead of panicking. (1c14e9b, 238eb7f, 44cc73e, 9029221,
+   8615d1a)
  - Report the retransmission timer of SCTP associations as
    `Timer::SctpRetransmit` instead of `Timer::Probe`, and their state, which
-   has its own numbering, as `SocketState::SctpAssociation`.
+   has its own numbering, as `SocketState::SctpAssociation`. (c902d7f)
+ - Correct `LICENSE-MIT` to the standard MIT license text. (e3834ed)
+ - Fix Clippy and rustdoc issues. (e0d2dc2, fc6937f)
+ - Document public APIs, wire-format behavior, and remaining design work.
+   (120109c, 0054e40, 80a8db0, 84a99c3)
 
 ## [0.5.0] - 2026-08-24
 ### Breaking changes

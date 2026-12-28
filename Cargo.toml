@@ -1,7 +1,7 @@
 [package]
 authors = ["Flier Lu <flier.lu@gmail.com>", "Corentin Henry <corentinhenry@gmail.com>"]
 name = "netlink-packet-sock-diag"
-version = "0.5.0"
+version = "1.0.0-rc1"
 edition = "2018"
 rust-version = "1.77"
 keywords = ["netlink", "linux", "sock_diag"]
